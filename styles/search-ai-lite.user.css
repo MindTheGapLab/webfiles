@@ -1,18 +1,52 @@
 /* ==UserStyle==
 @name         Search AI Lite + Iosevka Term + Wrap
 @namespace    MindTheGapLab.webfiles
-@version      0.1.0
-@description  Codeblock word-wrap, Iosevka Term strict grid, offscreen render skipping, and GPU blur relief (spinners preserved)
+@version      0.1.1
+@description  Remote Iosevka Term, codeblock wrap, and safe offscreen rendering without breaking input composers
 ==/UserStyle== */
 
 @-moz-document domain("google.com"), domain("gemini.google.com") {
-  /* 1. Codeblock Word-Wrap + Strict Iosevka Term Grid */
+  @font-face {
+    font-family: "IosevkaWeb";
+    font-style: normal;
+    font-display: swap;
+    font-weight: 400;
+    src: url("https://cdn.jsdelivr.net/npm/@fontsource/iosevka/files/iosevka-latin-400-normal.woff2") format("woff2");
+  }
+
+  @font-face {
+    font-family: "IosevkaWeb";
+    font-style: oblique;
+    font-display: swap;
+    font-weight: 400;
+    src: url("https://cdn.jsdelivr.net/npm/@fontsource/iosevka/files/iosevka-latin-400-italic.woff2") format("woff2");
+  }
+
+  @font-face {
+    font-family: "IosevkaWeb";
+    font-style: normal;
+    font-display: swap;
+    font-weight: 700;
+    src: url("https://cdn.jsdelivr.net/npm/@fontsource/iosevka/files/iosevka-latin-700-normal.woff2") format("woff2");
+  }
+
+  @font-face {
+    font-family: "IosevkaWeb";
+    font-style: oblique;
+    font-display: swap;
+    font-weight: 700;
+    src: url("https://cdn.jsdelivr.net/npm/@fontsource/iosevka/files/iosevka-latin-700-italic.woff2") format("woff2");
+  }
+
+  /* Strict Iosevka Term spacing & word-wrap ONLY inside rendered code elements (never inside input/textarea) */
   pre,
   pre code,
   code-block pre,
   .code-block pre,
-  code {
-    font-family: "IosevkaWeb", "IosevkaTerm Nerd Font Mono", "Iosevka Term", ui-monospace, monospace !important;
+  p code,
+  li code,
+  td code {
+    font-family: "IosevkaWeb", ui-monospace, monospace !important;
     font-size: 0.9em !important;
     font-variant-ligatures: none !important;
     line-height: 1.4 !important;
@@ -22,28 +56,10 @@
     overflow-x: hidden !important;
   }
 
-  /* 2. Lite Mode: Skip offscreen layout & painting */
+  /* Safe Lite Mode: apply ONLY to heavy static blocks, never to forms, inputs, or floating composers */
   pre,
-  table,
-  [data-attrid],
-  model-response,
-  user-query {
+  table {
     content-visibility: auto !important;
-    contain-intrinsic-size: auto 300px !important;
-  }
-
-  /* 3. Kill GPU frosted-glass blurs, transitions & shadow storms (animations kept for thinking spinner) */
-  * {
-    backdrop-filter: none !important;
-    -webkit-backdrop-filter: none !important;
-    transition: none !important;
-    box-shadow: none !important;
-    text-shadow: none !important;
-  }
-
-  /* 4. Instant scroll snapping during live token streaming */
-  html,
-  body {
-    scroll-behavior: auto !important;
+    contain-intrinsic-size: auto 260px !important;
   }
 }
