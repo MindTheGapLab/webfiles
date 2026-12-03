@@ -1,10 +1,12 @@
 // ==UserScript==
 // @name         Safari Raw Text File Saver
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.0
+// @version      0.1.1
 // @description  Adds a 1-tap native Download button whenever Safari renders raw .js/.css/.json/.txt/.md inline
 // @match        *://*/*
 // @grant        none
+// @author       MindTheGapLab
+// @homepageURL  https://github.com/MindTheGapLab/webfiles
 // @updateURL    https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/raw-file-saver.user.js
 // @downloadURL  https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/raw-file-saver.user.js
 // ==/UserScript==
