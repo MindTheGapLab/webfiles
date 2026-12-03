@@ -1,0 +1,49 @@
+/* ==UserStyle==
+@name         Search AI Lite + Iosevka Term + Wrap
+@namespace    MindTheGapLab.webfiles
+@version      0.1.0
+@description  Codeblock word-wrap, Iosevka Term strict grid, offscreen render skipping, and GPU blur relief (spinners preserved)
+==/UserStyle== */
+
+@-moz-document domain("google.com"), domain("gemini.google.com") {
+  /* 1. Codeblock Word-Wrap + Strict Iosevka Term Grid */
+  pre,
+  pre code,
+  code-block pre,
+  .code-block pre,
+  code {
+    font-family: "IosevkaWeb", "IosevkaTerm Nerd Font Mono", "Iosevka Term", ui-monospace, monospace !important;
+    font-size: 0.9em !important;
+    font-variant-ligatures: none !important;
+    line-height: 1.4 !important;
+    white-space: pre-wrap !important;
+    overflow-wrap: anywhere !important;
+    word-break: break-word !important;
+    overflow-x: hidden !important;
+  }
+
+  /* 2. Lite Mode: Skip offscreen layout & painting */
+  pre,
+  table,
+  [data-attrid],
+  model-response,
+  user-query {
+    content-visibility: auto !important;
+    contain-intrinsic-size: auto 300px !important;
+  }
+
+  /* 3. Kill GPU frosted-glass blurs, transitions & shadow storms (animations kept for thinking spinner) */
+  * {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    transition: none !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+
+  /* 4. Instant scroll snapping during live token streaming */
+  html,
+  body {
+    scroll-behavior: auto !important;
+  }
+}
