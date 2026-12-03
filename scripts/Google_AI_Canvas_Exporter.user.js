@@ -7,6 +7,7 @@
 // @version           5.0.11
 // @match             *://www.google.com/search*
 // @match             *://*.google.com/search*
+// @match             *://*.google.com/*
 // @match             https://*.scf.usercontent.goog/search-sandbox/shim.html*
 // @grant             none
 // @run-at            document-start
@@ -394,19 +395,17 @@
     // ═══════════════════════════════════════════════════════════
 
     function isPotentialAIModeURL(href = location.href) {
-        try {
-            const url = new URL(href, location.href);
-            return url.pathname === '/search' && url.searchParams.get('udm') === '50';
-        } catch (_) {
-            return false;
-        }
-    }
-
-    function isConversationRouteCandidate(href = location.href) {
-        if (!isPotentialAIModeURL(href)) return false;
+    try {
         const url = new URL(href, location.href);
-        return !!(getActiveThreadId() || url.searchParams.get('mstk') || url.searchParams.get('mtid')
-            || textCompact(url.searchParams.get('q') || ''));
+        const isPath = url.pathname === '/search' || url.pathname === '/ai' || url.pathname.startsWith('/search');
+        const isUdm = url.searchParams.get('udm') === '50';
+        const hasMarkers = !!document.querySelector('.emqXtf, .MngkG, iframe.lQ27pc');
+        return (isPath && isUdm) || hasMarkers;
+    } catch(e) { return false; }
+}
+
+    function isConversationRouteCandidate() {
+        return isPotentialAIModeURL() || !!document.querySelector('.emqXtf, .MngkG, iframe.lQ27pc');
     }
 
     function getActiveThreadId() {
@@ -1749,6 +1748,10 @@
     }
 
     function reconcileTargetState() {
+        const hasMarkers = !!document.querySelector('.emqXtf, .MngkG, iframe.lQ27pc');
+        if (!turnCache.size && !hasMarkers) removeExporterUI();
+        if (hasMarkers) ensureFAB();
+
         if (!isConversationRouteCandidate()) {
             abortHydration();
             stopObserver();
@@ -2036,7 +2039,7 @@
 
     async function hydrateConversation(onProgress) {
         if (hydrationPromise) return hydrationPromise;
-        if (hydratedRouteKey === currentRouteKey && hydratedTurnCount === turnCache.size && lastHydrationResult) {
+        if (hydratedRouteKey === currentRouteKey && hydratedTurnCount === turnCache.size && lastHydrationResult && !lastHydrationResult.partial) {
             onProgress?.({ turns: turnCache.size, steps: 0, added: 0 });
             return lastHydrationResult;
         }
@@ -2064,7 +2067,7 @@
             let partial = false;
             try {
                 setScrollPosition(container, 0);
-                await waitForMutationQuiet(host, signal);
+                await waitForMutationQuiet(host, signal, 500, 2500);
                 while (!signal.aborted) {
                     const added = captureHydrationBatch(seen, orderRef);
                     reconcileTargetState();
@@ -2072,18 +2075,18 @@
                     const viewport = Math.max(container.clientHeight || window.innerHeight || 600, 200);
                     const maxTop = Math.max(0, container.scrollHeight - viewport);
                     const top = getScrollPosition(container);
-                    const atBottom = top >= maxTop - 4;
+                    const atBottom = top >= maxTop - 28;
                     if (atBottom && turnCache.size === lastCount && added === 0) stableBottom++;
                     else if (atBottom) stableBottom = 1;
                     else stableBottom = 0;
                     lastCount = turnCache.size;
                     if (stableBottom >= 2) break;
-                    if (++steps >= 200 || Date.now() - started >= 30000) {
+                    if (++steps >= 1200 || Date.now() - started >= 240000) {
                         partial = true;
                         break;
                     }
-                    setScrollPosition(container, Math.min(maxTop, top + Math.max(1, Math.floor(viewport * 0.75))));
-                    await waitForMutationQuiet(host, signal);
+                    setScrollPosition(container, Math.min(maxTop, top + Math.max(1, Math.floor(viewport * 0.9))));
+                    await waitForMutationQuiet(host, signal, 500, 2500);
                 }
             } finally {
                 hydrationRestore?.();
@@ -2119,6 +2122,7 @@
   box-shadow:0 4px 16px rgba(82,146,249,.4),0 2px 8px rgba(0,0,0,.3);z-index:2147483646;
   display:flex;align-items:center;justify-content:center;transition:all .2s cubic-bezier(.2,0,0,1);
   color:#fff;padding:0}
+@media (max-width: 768px) { .gce-fab { width: 38px !important; height: 38px !important; bottom: calc(96px + env(safe-area-inset-bottom, 0px)) !important; right: 14px !important; z-index: 2147483645 !important; } }
 .gce-fab:hover{transform:scale(1.08);box-shadow:0 6px 24px rgba(82,146,249,.5),0 4px 12px rgba(0,0,0,.4)}
 .gce-fab:active{transform:scale(.95)}
 .gce-fab svg{width:26px;height:26px;pointer-events:none}
@@ -2216,7 +2220,8 @@
     // ═══════════════════════════════════════════════════════════
 
     function ensureFAB() {
-        if (fabEl) return;
+    if (fabEl && document.contains(fabEl)) return;
+    if (fabEl) fabEl = null;
         injectStyles();
         fabEl = document.createElement('button');
         fabEl.className = 'gce-fab';
@@ -2672,9 +2677,11 @@
                 if (key === 'frontmatter' || key === 'turnDates') schedulePreviewRefresh();
             });
         }
-        ov.querySelector('#gce-refresh-preview')?.addEventListener('click', () =>
-            updateConversationPanel(null, { renderPreview: true })
-        );
+        ov.querySelector('#gce-refresh-preview')?.addEventListener('click', async () => {
+            if (typeof lastHydrationResult !== 'undefined') lastHydrationResult = null;
+            if (typeof hydrateConversation === 'function') await hydrateConversation();
+            if (typeof updateConversationPanel === 'function') updateConversationPanel(null, { renderPreview: true });
+        });
 
         ov.querySelector('#gce-canvas-cards')?.addEventListener('change', event => {
             const cb = event.target.closest('.gce-canvas-cb');
@@ -3133,7 +3140,11 @@
         discoveryDeadline = isConversationRouteCandidate() ? Number.POSITIVE_INFINITY : 0;
         reconcileRoute();
         routeTimer = setInterval(() => {
-            const routeChanged = lastLocationHref !== location.href || deriveRouteKey() !== currentRouteKey;
+        if (fabEl && !document.contains(fabEl)) { fabEl = null; ensureFAB(); }
+        if (typeof observerRoot !== 'undefined' && observerRoot && !document.contains(observerRoot)) { startObserver(); }
+        const hasMarkers = !!document.querySelector('.emqXtf, .MngkG, iframe.lQ27pc');
+        if (!fabEl && hasMarkers) { startObserver(); if (typeof captureMountedTurns === 'function') captureMountedTurns(); if (typeof reconcileTargetState === 'function') reconcileTargetState(); }
+        const routeChanged = lastLocationHref !== location.href || deriveRouteKey() !== currentRouteKey;
             if (routeChanged) {
                 discoveryDeadline = isConversationRouteCandidate() ? Number.POSITIVE_INFINITY : 0;
                 reconcileRoute();
