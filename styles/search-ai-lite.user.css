@@ -3,6 +3,8 @@
 @namespace    MindTheGapLab.webfiles
 @version      0.1.1
 @description  Remote Iosevka Term, codeblock wrap, and safe offscreen rendering without breaking input composers
+@updateURL    https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/styles/search-ai-lite.user.css
+@downloadURL  https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/styles/search-ai-lite.user.css
 ==/UserStyle== */
 
 @-moz-document domain("google.com"), domain("gemini.google.com") {

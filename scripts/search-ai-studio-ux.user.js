@@ -6,6 +6,8 @@
 // @match        https://www.google.com/*
 // @match        https://gemini.google.com/*
 // @grant        none
+// @updateURL    https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/search-ai-studio-ux.user.js
+// @downloadURL  https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/search-ai-studio-ux.user.js
 // ==/UserScript==
 
 (function () {

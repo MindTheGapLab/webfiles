@@ -5,6 +5,8 @@
 // @description  Adds a 1-tap native Download button whenever Safari renders raw .js/.css/.json/.txt/.md inline
 // @match        *://*/*
 // @grant        none
+// @updateURL    https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/raw-file-saver.user.js
+// @downloadURL  https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/raw-file-saver.user.js
 // ==/UserScript==
 
 (function () {
