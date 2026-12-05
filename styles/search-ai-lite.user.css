@@ -1,7 +1,7 @@
 /* ==UserStyle==
 @name         Search AI Lite + Iosevka Term + Wrap
 @namespace    MindTheGapLab.webfiles
-@version      0.1.3
+@version      0.1.4
 @description  Remote Iosevka Term, codeblock wrap, and safe offscreen rendering without breaking input composers
 @author       MindTheGapLab
 @homepageURL  https://github.com/MindTheGapLab/webfiles
@@ -9,7 +9,7 @@
 @downloadURL  https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/styles/search-ai-lite.user.css
 ==/UserStyle== */
 
-@-moz-document domain("google.com"), domain("://google.com") {
+@-moz-document regexp("^https://www\\.google\\.com/search"), domain("gemini.google.com") {
   /* 1. Remote Iosevka WOFF2 (Regular, Italic, Bold, Bold-Italic) */
   @font-face {
     font-family: "IosevkaWeb";
@@ -51,24 +51,13 @@
     min-width: 0 !important;
   }
 
-  /* 3. iOS Safari Input Box Overlapping-Glyph Workaround */
-  textarea,
-  [contenteditable="true"],
-  form textarea,
-  [role="textbox"] {
-    font-variant-ligatures: none !important;
-    font-kerning: none !important;
-    letter-spacing: 0.01px !important;
-    text-rendering: optimizeSpeed !important;
-  }
-
-  /* 4. Offscreen Layout Skip (Safe Targets Only) */
+  /* 3. Offscreen Layout Skip (Safe Targets Only) */
   pre, table {
     content-visibility: auto !important;
     contain-intrinsic-size: auto 260px !important;
   }
 
-  /* 5. Collapsible Fold Bars (.user.js companion) */
+  /* 4. Collapsible Fold Bars (.user.js companion) */
   .wb-bar {
     cursor: pointer;
     user-select: none;

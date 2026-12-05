@@ -1,9 +1,9 @@
 // ==UserScript==
 // @name         Search AI -> Studio UX (Collapse + Minimap)
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.2
+// @version      0.1.3
 // @description  Auto-collapses finished turns (1..N-1), adds codeblock chevrons, and renders an AI Studio turn minimap
-// @match        https://www.google.com/*
+// @match        https://www.google.com/search*
 // @match        https://gemini.google.com/*
 // @grant        none
 // @author       MindTheGapLab
@@ -15,13 +15,32 @@
 (function () {
   let timer = null;
   let busy = false;
+  let activeUrl = '';
+
+  function isSupportedRoute() {
+    return (location.hostname === 'www.google.com' && location.pathname === '/search') ||
+      location.hostname === 'gemini.google.com';
+  }
+
+  function cleanup() {
+    document.querySelectorAll('.wb-bar').forEach(bar => {
+      if (bar._target) {
+        bar._target.style.display = bar._originalDisplay;
+        delete bar._target.dataset.wbManual;
+      }
+      bar.remove();
+    });
+    document.querySelectorAll('[data-wb]').forEach(el => delete el.dataset.wb);
+  }
 
   function addBar(el, label, open) {
     const bar = document.createElement('div');
     bar.className = 'wb-bar';
+    bar._target = el;
+    bar._originalDisplay = el.style.display;
     el.before(bar);
     bar._set = (state) => {
-      el.style.display = state ? '' : 'none';
+      el.style.display = state ? bar._originalDisplay : 'none';
       bar.textContent = `${state ? '▼' : '▶'} ${label}`;
     };
     bar.onclick = (e) => {
@@ -58,6 +77,14 @@
   function sync() {
     busy = true;
     try {
+      if (!isSupportedRoute()) {
+        cleanup();
+        activeUrl = '';
+        return;
+      }
+      if (activeUrl && activeUrl !== location.href) cleanup();
+      activeUrl = location.href;
+
       document.querySelectorAll('pre:not([data-wb])').forEach(pre => {
         pre.dataset.wb = '1';
         const lines = (pre.textContent.slice(0, 2000).match(/\n/g) || []).length + 1;
@@ -80,11 +107,19 @@
   }
 
   new MutationObserver(ms => {
-    if (!busy && ms.some(m => m.addedNodes.length > 0)) {
+    if (!busy && ms.some(m => m.addedNodes.length > 0 || m.removedNodes.length > 0)) {
       clearTimeout(timer);
       timer = setTimeout(sync, 1000);
     }
   }).observe(document.body, { childList: true, subtree: true });
+
+  function scheduleSync() {
+    clearTimeout(timer);
+    timer = setTimeout(sync, 0);
+  }
+  window.addEventListener('popstate', scheduleSync);
+  window.addEventListener('hashchange', scheduleSync);
+  window.addEventListener('pageshow', scheduleSync);
 
   setTimeout(sync, 700);
 })();

@@ -4,10 +4,8 @@
 // @author            lowestprime x Claude Opus 4.6 Max Agent
 // @namespace         https://greasyfork.org/en/users/823161-lowestprime
 // @license           MIT
-// @version           5.0.11
-// @match             *://www.google.com/search*
-// @match             *://*.google.com/search*
-// @match             *://*.google.com/*
+// @version           5.0.12
+// @match             https://*.google.com/search*
 // @match             https://*.scf.usercontent.goog/search-sandbox/shim.html*
 // @grant             none
 // @run-at            document-start
@@ -18,7 +16,7 @@
     'use strict';
 
     const TAG = '[GCE]';
-    const VERSION = '5.0.11';
+    const VERSION = '5.0.12';
     const INLINE_MESSAGE = 'gce-inline-canvas-v1';
     const MAX_INLINE_HTML = 5_000_000;
 
