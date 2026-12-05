@@ -121,5 +121,13 @@
   window.addEventListener('hashchange', scheduleSync);
   window.addEventListener('pageshow', scheduleSync);
 
+  let observedUrl = location.href;
+  setInterval(() => {
+    if (location.href !== observedUrl) {
+      observedUrl = location.href;
+      scheduleSync();
+    }
+  }, 1000);
+
   setTimeout(sync, 700);
 })();
