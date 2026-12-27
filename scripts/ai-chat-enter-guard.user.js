@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI Chat Enter Guard
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.0
+// @version      0.1.1
 // @description  Makes Enter/Shift+Enter insert a newline, Ctrl+Enter send, and blocks stray modified Enter chords on Gemini.
 // @match        https://gemini.google.com/*
 // @grant        none
@@ -22,7 +22,7 @@
   // Pillar 1: Constants, Enums, Copy & Styles (future src/core/ + src/ui/*.css)
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.1.0',
+    VERSION: '0.1.1',
     GUARD_KEY: '__wfEnterGuard',
     STATUS_BAR_KEY: '__wfStatusBar',
     PILL_ID: 'enter-guard',
@@ -57,9 +57,56 @@
 
   const LAYOUT = Object.freeze({
     HOST_Z_INDEX: 100,
-    BAR_MIN_HEIGHT_PX: 28,
+    EMBEDDED_Z_INDEX: 1,
+    BAR_HEIGHT_PX: 32,
+    DISCLAIMER_INNER_PX: 28,
     FALLBACK_BOTTOM_PX: 6,
-    FALLBACK_HEIGHT_PX: 32,
+  });
+
+  const MOUNT_MODE = Object.freeze({
+    OVERLAY: 'overlay',
+    FLOW: 'flow',
+    FIXED: 'fixed',
+  });
+
+  const HOST_STYLE = Object.freeze({
+    [MOUNT_MODE.OVERLAY]: [
+      'position:absolute',
+      'inset:0',
+      `z-index:${LAYOUT.EMBEDDED_Z_INDEX}`,
+      'display:flex',
+      'justify-content:center',
+      'align-items:center',
+      'pointer-events:none',
+      'visibility:visible',
+    ].join(';'),
+    [MOUNT_MODE.FLOW]: [
+      'position:relative',
+      'flex:0 0 auto',
+      'width:100%',
+      `min-height:${LAYOUT.BAR_HEIGHT_PX}px`,
+      `z-index:${LAYOUT.EMBEDDED_Z_INDEX}`,
+      'display:flex',
+      'justify-content:center',
+      'align-items:center',
+      'padding:2px 0',
+      'box-sizing:border-box',
+      'pointer-events:none',
+      'visibility:visible',
+    ].join(';'),
+    [MOUNT_MODE.FIXED]: [
+      'position:fixed',
+      'left:0',
+      'width:100%',
+      `bottom:calc(${LAYOUT.FALLBACK_BOTTOM_PX}px + env(safe-area-inset-bottom, 0px))`,
+      `height:${LAYOUT.BAR_HEIGHT_PX}px`,
+      `z-index:${LAYOUT.HOST_Z_INDEX}`,
+      'display:flex',
+      'justify-content:center',
+      'align-items:center',
+      'pointer-events:none',
+      'visibility:visible',
+    ].join(';'),
   });
 
   const PILL_STATE = Object.freeze({
@@ -222,14 +269,19 @@
       const opacity = parseFloat(style.opacity);
       return Number.isNaN(opacity) || opacity > 0;
     },
+    isLayoutBox(el) {
+      if (!(el instanceof HTMLElement) || !el.isConnected) return false;
+      const { display } = getComputedStyle(el);
+      return display !== 'none' && display !== 'contents';
+    },
   });
 
   // =========================================================================
   // Pillar 3: Shared Shadow DOM Status Bar (future src/ui/status-bar.js)
   // =========================================================================
-  function getOrCreateStatusBar(anchorResolver) {
+  function getOrCreateStatusBar(mountResolver) {
     if (window[META.STATUS_BAR_KEY]) {
-      window[META.STATUS_BAR_KEY].setAnchorResolver?.(anchorResolver);
+      window[META.STATUS_BAR_KEY].setMountResolver?.(mountResolver);
       return window[META.STATUS_BAR_KEY];
     }
 
@@ -243,14 +295,6 @@
       host = document.createElement('div');
       host.id = META.HOST_ID;
       host.dataset.wfOwned = '1';
-      host.style.cssText = [
-        'position:fixed',
-        `z-index:${LAYOUT.HOST_Z_INDEX}`,
-        'pointer-events:none',
-        'display:flex',
-        'justify-content:center',
-        'align-items:center',
-      ].join(';');
 
       shadow = host.attachShadow({ mode: 'open' });
       const css = document.createElement('style');
@@ -262,73 +306,24 @@
     }
 
     const handlers = new Map();
-    const observedEls = new Set();
-    let resolveAnchors = anchorResolver || null;
-    let resizeObs = null;
-    let rafId = 0;
-
-    function syncObservedTargets(targets) {
-      if (!resizeObs) return;
-      const next = new Set(targets.filter(Boolean));
-      for (const el of observedEls) {
-        if (!next.has(el)) {
-          resizeObs.unobserve(el);
-          observedEls.delete(el);
-        }
-      }
-      for (const el of next) {
-        if (!observedEls.has(el)) {
-          resizeObs.observe(el);
-          observedEls.add(el);
-        }
-      }
-    }
-
-    function positionBar() {
-      rafId = 0;
-      const anchors = resolveAnchors ? resolveAnchors() : { anchorEl: null, widthEl: null };
-      const { anchorEl, widthEl } = anchors;
-      syncObservedTargets([anchorEl, widthEl]);
-
-      if (anchorEl && anchorEl.getClientRects().length > 0) {
-        const aRect = anchorEl.getBoundingClientRect();
-        const wRect = widthEl && widthEl.getClientRects().length > 0
-          ? widthEl.getBoundingClientRect()
-          : aRect;
-        host.style.left = `${Math.round(wRect.left)}px`;
-        host.style.width = `${Math.round(wRect.width)}px`;
-        host.style.top = `${Math.round(aRect.top)}px`;
-        host.style.height = `${Math.max(LAYOUT.BAR_MIN_HEIGHT_PX, Math.round(aRect.height))}px`;
-        host.style.bottom = '';
-      } else {
-        host.style.left = '0px';
-        host.style.width = '100%';
-        host.style.top = '';
-        host.style.bottom = `calc(${LAYOUT.FALLBACK_BOTTOM_PX}px + env(safe-area-inset-bottom, 0px))`;
-        host.style.height = `${LAYOUT.FALLBACK_HEIGHT_PX}px`;
-      }
-    }
-
-    function scheduleReposition() {
-      if (!rafId) rafId = requestAnimationFrame(positionBar);
-    }
+    let resolveMount = mountResolver || null;
 
     function attach() {
       if (!document.body) return false;
-      if (!host.isConnected) document.body.appendChild(host);
-      if (isOwner && !resizeObs && typeof ResizeObserver === 'function') {
-        resizeObs = new ResizeObserver(scheduleReposition);
-      }
-      if (isOwner) scheduleReposition();
-      return true;
-    }
+      const target = resolveMount ? resolveMount() : null;
+      const parent = target?.parent instanceof HTMLElement && target.parent.isConnected
+        ? target.parent
+        : document.body;
+      const mode = HOST_STYLE[target?.mode] ? target.mode : MOUNT_MODE.FIXED;
 
-    if (isOwner) {
-      window.addEventListener('resize', scheduleReposition, { passive: true });
-      if (window.visualViewport) {
-        window.visualViewport.addEventListener('resize', scheduleReposition, { passive: true });
-        window.visualViewport.addEventListener('scroll', scheduleReposition, { passive: true });
+      if (isOwner && host.dataset.wfMode !== mode) {
+        host.style.cssText = HOST_STYLE[mode];
+        host.dataset.wfMode = mode;
       }
+      if ((isOwner && host.parentElement !== parent) || !host.isConnected) {
+        parent.appendChild(host);
+      }
+      return true;
     }
 
     const keepFocus = (ev) => ev.preventDefault();
@@ -336,9 +331,9 @@
     const api = {
       version: META.VERSION,
       attach,
-      reposition: scheduleReposition,
-      setAnchorResolver(fn) {
-        if (fn && !resolveAnchors) resolveAnchors = fn;
+      reposition: attach,
+      setMountResolver(fn) {
+        if (fn && !resolveMount) resolveMount = fn;
       },
       setPill(id, { label, state: pillState = PILL_STATE.OK, title = '', onClick } = {}) {
         if (!attach()) return;
@@ -360,9 +355,9 @@
         } else {
           txt = btn.querySelector('.txt') || btn.lastElementChild;
         }
-        btn.dataset.state = pillState;
-        if (txt) txt.textContent = label;
-        btn.title = title;
+        if (btn.dataset.state !== pillState) btn.dataset.state = pillState;
+        if (txt && txt.textContent !== label) txt.textContent = label;
+        if (btn.title !== title) btn.title = title;
 
         const prev = handlers.get(id);
         if (onClick !== undefined && prev !== onClick) {
@@ -387,7 +382,6 @@
   // =========================================================================
   const GEMINI_SEL = Object.freeze({
     container: 'input-container',
-    inputArea: 'input-area-v2',
     editor: 'rich-textarea .ql-editor[contenteditable="true"][role="textbox"]',
     sendBtn: '[data-test-id="send-button-container"] .send-button.submit button',
     stopBtn: '[data-test-id="send-button-container"] .send-button.stop button',
@@ -402,15 +396,17 @@
   const GEMINI_PAGE_STYLE_ID = 'wf-gemini-hide-disclaimer';
   const GEMINI_PAGE_CSS = /* css */ `
     ${GEMINI_SEL.disclaimer} {
-      min-height: 0 !important;
+      position: relative !important;
+      box-sizing: border-box !important;
+      min-height: ${LAYOUT.BAR_HEIGHT_PX}px !important;
       padding: 2px 0 !important;
       margin: 0 !important;
     }
     ${GEMINI_SEL.disclaimer} .capabilities-disclaimer {
       visibility: hidden !important;
       pointer-events: none !important;
-      min-height: 28px !important;
-      height: 28px !important;
+      min-height: ${LAYOUT.DISCLAIMER_INNER_PX}px !important;
+      height: ${LAYOUT.DISCLAIMER_INNER_PX}px !important;
       padding: 0 !important;
       margin: 0 !important;
     }
@@ -438,11 +434,16 @@
     ensurePageStyles() {
       DomUtils.injectStyleOnce(GEMINI_PAGE_STYLE_ID, GEMINI_PAGE_CSS);
     },
-    getStatusBarAnchors() {
-      return {
-        anchorEl: document.querySelector(GEMINI_SEL.disclaimer),
-        widthEl: document.querySelector(GEMINI_SEL.inputArea),
-      };
+    getStatusBarMount() {
+      const disclaimer = document.querySelector(GEMINI_SEL.disclaimer);
+      if (DomUtils.isLayoutBox(disclaimer)) {
+        return { parent: disclaimer, mode: MOUNT_MODE.OVERLAY };
+      }
+      const container = document.querySelector(GEMINI_SEL.container);
+      if (DomUtils.isLayoutBox(container)) {
+        return { parent: container, mode: MOUNT_MODE.FLOW };
+      }
+      return { parent: document.body, mode: MOUNT_MODE.FIXED };
     },
     hasEditor() {
       return Boolean(document.querySelector(GEMINI_SEL.editor));
@@ -531,7 +532,7 @@
   function renderPill() {
     if (!document.body) return;
     adapter.ensurePageStyles();
-    const bar = getOrCreateStatusBar(adapter.getStatusBarAnchors);
+    const bar = getOrCreateStatusBar(adapter.getStatusBarMount);
 
     if (!state.enabled) {
       bar.setPill(META.PILL_ID, {
@@ -723,7 +724,6 @@
         clearWarn(WARN_CODE.NO_COMPOSER);
       }
       renderPill();
-      window[META.STATUS_BAR_KEY]?.reposition();
     }
 
     const observer = new MutationObserver(() => {
