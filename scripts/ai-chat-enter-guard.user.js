@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI Chat Enter Guard
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.2
+// @version      0.1.3
 // @description  Makes Enter/Shift+Enter insert a newline, Ctrl+Enter send, and blocks stray modified Enter chords on Gemini.
 // @match        https://gemini.google.com/*
 // @grant        none
@@ -22,7 +22,7 @@
   // Pillar 1: Constants, Enums, Copy & Styles (future src/core/ + src/ui/*.css)
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.1.2',
+    VERSION: '0.1.3',
     GUARD_KEY: '__wfEnterGuard',
     STATUS_BAR_KEY: '__wfStatusBar',
     PILL_ID: 'enter-guard',
@@ -392,18 +392,25 @@
   // =========================================================================
   const GEMINI_SEL = Object.freeze({
     container: 'input-container',
-    editor: 'rich-textarea .ql-editor[contenteditable="true"][role="textbox"]',
+    inputArea: 'input-area-v2',
+    editor: 'rich-textarea .ql-editor[contenteditable="true"][role="textbox"], personal-curation-document-editor-input textarea.prompt-textarea',
     sendBtn: '[data-test-id="send-button-container"] .send-button.submit button',
+    sendBtnFallback: '[data-test-id="send-button-container"] button',
     stopBtn: '[data-test-id="send-button-container"] .send-button.stop button',
     sendWrapper: '.send-button',
+    stopWrapper: '.send-button.stop',
+    memoryContainer: 'personal-curation-document-editor-input',
+    memorySendBtn: 'button',
     attachment: 'uploader-file-preview',
     disclaimer: 'hallucination-disclaimer',
     mentions: 'at-mentions-menu-v2',
     overlayPopup: '.cdk-overlay-container [role="menu"], .cdk-overlay-container [role="listbox"], .cdk-overlay-container [role="option"]',
   });
 
-  // Explicit route allowlist (with optional /u/<n> multi-account prefix): /, /app/*, /notebook/*, /students/*
-  const GEMINI_ALLOWED_ROUTE_RE = /^(?:\/u\/\d+)?(?:\/(?:app|notebook|students)(?:\/.*)?|\/)?$/;
+  // Explicit route allowlist (with optional /u/<n> multi-account prefix):
+  // /, /app/*, /notebook/*, /students/*, /scheduled/*, /personalization-settings/*
+  const GEMINI_ALLOWED_ROUTE_RE = /^(?:\/u\/\d+)?(?:\/(?:app|notebook|students|scheduled|personalization-settings)(?:\/.*)?|\/)?$/;
+  const GEMINI_OPTIONAL_COMPOSER_ROUTE_RE = /^(?:\/u\/\d+)?\/personalization-settings(?:\/.*)?$/;
   const GEMINI_PAGE_STYLE_ID = 'wf-gemini-hide-disclaimer';
   const GEMINI_PAGE_CSS = /* css */ `
     ${GEMINI_SEL.disclaimer} {
@@ -442,10 +449,17 @@
     isChatRoute() {
       return GEMINI_ALLOWED_ROUTE_RE.test(location.pathname);
     },
+    expectsComposer() {
+      return this.isChatRoute() && !GEMINI_OPTIONAL_COMPOSER_ROUTE_RE.test(location.pathname);
+    },
     ensurePageStyles() {
       DomUtils.injectStyleOnce(GEMINI_PAGE_STYLE_ID, GEMINI_PAGE_CSS);
     },
     getStatusBarMount() {
+      const memoryBox = document.querySelector(GEMINI_SEL.memoryContainer);
+      if (DomUtils.isLayoutBox(memoryBox)) {
+        return { parent: memoryBox, mode: MOUNT_MODE.FLOW };
+      }
       const disclaimer = document.querySelector(GEMINI_SEL.disclaimer);
       if (DomUtils.isLayoutBox(disclaimer)) {
         return { parent: disclaimer, mode: MOUNT_MODE.OVERLAY };
@@ -453,6 +467,10 @@
       const container = document.querySelector(GEMINI_SEL.container);
       if (DomUtils.isLayoutBox(container)) {
         return { parent: container, mode: MOUNT_MODE.FLOW };
+      }
+      const inputArea = document.querySelector(GEMINI_SEL.inputArea);
+      if (DomUtils.isLayoutBox(inputArea)) {
+        return { parent: inputArea, mode: MOUNT_MODE.FLOW };
       }
       return null;
     },
@@ -469,7 +487,9 @@
       return null;
     },
     getComposerContainer(editor) {
-      return editor.closest(GEMINI_SEL.container);
+      return editor.closest(GEMINI_SEL.memoryContainer) ||
+        editor.closest(GEMINI_SEL.container) ||
+        editor.closest(GEMINI_SEL.inputArea);
     },
     isPopupOpen() {
       const mentions = document.querySelector(GEMINI_SEL.mentions);
@@ -480,26 +500,47 @@
       return false;
     },
     hasContent(editor, container) {
+      if (editor instanceof HTMLTextAreaElement) {
+        return editor.value.trim().length > 0;
+      }
       if (container?.querySelector(GEMINI_SEL.attachment)) return true;
       if (editor.classList.contains('ql-blank')) return false;
       const text = (editor.textContent || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
       return text.length > 0;
     },
     findActiveStopButton(container) {
-      if (!container) return null;
+      if (!container || container.matches(GEMINI_SEL.memoryContainer)) return null;
       const btn = container.querySelector(GEMINI_SEL.stopBtn);
       if (!(btn instanceof HTMLButtonElement)) return null;
       return !isGeminiButtonDisabled(btn) && DomUtils.isVisible(btn) ? btn : null;
     },
     inspectSendButton(container) {
       if (!container) return { status: SEND_STATUS.NO_CONTAINER, button: null };
-      const btn = container.querySelector(GEMINI_SEL.sendBtn);
+      let btn = null;
+      if (container.matches(GEMINI_SEL.memoryContainer)) {
+        btn = container.querySelector(GEMINI_SEL.memorySendBtn);
+      } else {
+        btn = container.querySelector(GEMINI_SEL.sendBtn) ||
+          [...container.querySelectorAll(GEMINI_SEL.sendBtnFallback)]
+            .find((b) => !b.closest(GEMINI_SEL.stopWrapper)) ||
+          null;
+      }
       if (!(btn instanceof HTMLButtonElement)) return { status: SEND_STATUS.MISSING, button: null };
       if (isGeminiButtonDisabled(btn)) return { status: SEND_STATUS.DISABLED, button: btn };
       if (!DomUtils.isVisible(btn)) return { status: SEND_STATUS.HIDDEN, button: btn };
       return { status: SEND_STATUS.READY, button: btn };
     },
     insertNewline(editor) {
+      if (editor instanceof HTMLTextAreaElement) {
+        editor.focus();
+        if (document.execCommand('insertText', false, '\n')) return true;
+        const start = editor.selectionStart ?? editor.value.length;
+        const end = editor.selectionEnd ?? start;
+        editor.setRangeText('\n', start, end, 'end');
+        editor.dispatchEvent(new Event('input', { bubbles: true }));
+        return true;
+      }
+
       const synth = new KeyboardEvent('keydown', {
         key: KEY.ENTER,
         code: KEY.ENTER,
@@ -757,7 +798,7 @@
     sync();
 
     setTimeout(() => {
-      if (adapter.isChatRoute() && !state.composerSeen && !adapter.hasEditor()) {
+      if (adapter.expectsComposer() && !state.composerSeen && !adapter.hasEditor()) {
         warnWatchdog(WARN_CODE.NO_COMPOSER, COPY.ERR_NO_COMPOSER, { path: location.pathname });
       }
     }, TIMING.BOOT_TIMEOUT_MS);
