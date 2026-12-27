@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI Chat Enter Guard
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.1
+// @version      0.1.2
 // @description  Makes Enter/Shift+Enter insert a newline, Ctrl+Enter send, and blocks stray modified Enter chords on Gemini.
 // @match        https://gemini.google.com/*
 // @grant        none
@@ -22,7 +22,7 @@
   // Pillar 1: Constants, Enums, Copy & Styles (future src/core/ + src/ui/*.css)
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.1.1',
+    VERSION: '0.1.2',
     GUARD_KEY: '__wfEnterGuard',
     STATUS_BAR_KEY: '__wfStatusBar',
     PILL_ID: 'enter-guard',
@@ -308,13 +308,17 @@
     const handlers = new Map();
     let resolveMount = mountResolver || null;
 
-    function attach() {
+    function attach(allowFixed = false) {
       if (!document.body) return false;
       const target = resolveMount ? resolveMount() : null;
-      const parent = target?.parent instanceof HTMLElement && target.parent.isConnected
-        ? target.parent
-        : document.body;
-      const mode = HOST_STYLE[target?.mode] ? target.mode : MOUNT_MODE.FIXED;
+      const hasAnchor = target?.parent instanceof HTMLElement &&
+        target.parent.isConnected &&
+        HOST_STYLE[target.mode];
+
+      if (!hasAnchor && !allowFixed) return false;
+
+      const parent = hasAnchor ? target.parent : document.body;
+      const mode = hasAnchor ? target.mode : MOUNT_MODE.FIXED;
 
       if (isOwner && host.dataset.wfMode !== mode) {
         host.style.cssText = HOST_STYLE[mode];
@@ -335,8 +339,11 @@
       setMountResolver(fn) {
         if (fn && !resolveMount) resolveMount = fn;
       },
-      setPill(id, { label, state: pillState = PILL_STATE.OK, title = '', onClick } = {}) {
-        if (!attach()) return;
+      setPill(id, { label, state: pillState = PILL_STATE.OK, title = '', onClick, allowFixed = false } = {}) {
+        if (!attach(allowFixed)) {
+          api.removePill(id);
+          return;
+        }
         let btn = bar.querySelector(`[data-wf-pill-id="${id}"]`);
         let txt;
         if (!btn) {
@@ -370,6 +377,9 @@
         const btn = bar.querySelector(`[data-wf-pill-id="${id}"]`);
         if (btn) btn.remove();
         handlers.delete(id);
+        if (isOwner && bar.children.length === 0 && host.isConnected) {
+          host.remove();
+        }
       },
     };
 
@@ -392,7 +402,8 @@
     overlayPopup: '.cdk-overlay-container [role="menu"], .cdk-overlay-container [role="listbox"], .cdk-overlay-container [role="option"]',
   });
 
-  const GEMINI_NON_CHAT_ROUTE_RE = /^\/(?:extensions|saved-info|gems\/view|faq|share)(?:\/|$)/;
+  // Explicit route allowlist (with optional /u/<n> multi-account prefix): /, /app/*, /notebook/*, /students/*
+  const GEMINI_ALLOWED_ROUTE_RE = /^(?:\/u\/\d+)?(?:\/(?:app|notebook|students)(?:\/.*)?|\/)?$/;
   const GEMINI_PAGE_STYLE_ID = 'wf-gemini-hide-disclaimer';
   const GEMINI_PAGE_CSS = /* css */ `
     ${GEMINI_SEL.disclaimer} {
@@ -429,7 +440,7 @@
       return location.hostname === 'gemini.google.com';
     },
     isChatRoute() {
-      return !GEMINI_NON_CHAT_ROUTE_RE.test(location.pathname);
+      return GEMINI_ALLOWED_ROUTE_RE.test(location.pathname);
     },
     ensurePageStyles() {
       DomUtils.injectStyleOnce(GEMINI_PAGE_STYLE_ID, GEMINI_PAGE_CSS);
@@ -443,7 +454,7 @@
       if (DomUtils.isLayoutBox(container)) {
         return { parent: container, mode: MOUNT_MODE.FLOW };
       }
-      return { parent: document.body, mode: MOUNT_MODE.FIXED };
+      return null;
     },
     hasEditor() {
       return Boolean(document.querySelector(GEMINI_SEL.editor));
@@ -531,6 +542,11 @@
 
   function renderPill() {
     if (!document.body) return;
+    if (!adapter.isChatRoute()) {
+      window[META.STATUS_BAR_KEY]?.removePill(META.PILL_ID);
+      return;
+    }
+
     adapter.ensurePageStyles();
     const bar = getOrCreateStatusBar(adapter.getStatusBarMount);
 
@@ -561,6 +577,7 @@
         state: PILL_STATE.WARN,
         title: state.warn.title,
         onClick: onPillToggle,
+        allowFixed: true,
       });
       return;
     }
@@ -622,6 +639,7 @@
   function onKeyDown(e) {
     try {
       if (!state.enabled || !e.isTrusted || e.defaultPrevented) return;
+      if (!adapter.isChatRoute()) return;
       if (InputClassifier.isImeKey(e)) return;
 
       if (!InputClassifier.isEnter(e)) {
@@ -716,11 +734,14 @@
     let timer = null;
 
     function sync() {
+      if (!adapter.isChatRoute()) {
+        clearWarn(WARN_CODE.NO_COMPOSER);
+        renderPill();
+        return;
+      }
       adapter.ensurePageStyles();
       if (adapter.hasEditor()) {
         state.composerSeen = true;
-        clearWarn(WARN_CODE.NO_COMPOSER);
-      } else if (!adapter.isChatRoute()) {
         clearWarn(WARN_CODE.NO_COMPOSER);
       }
       renderPill();
@@ -731,6 +752,7 @@
       timer = setTimeout(sync, TIMING.OBSERVER_DEBOUNCE_MS);
     });
     observer.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener('popstate', sync);
 
     sync();
 
