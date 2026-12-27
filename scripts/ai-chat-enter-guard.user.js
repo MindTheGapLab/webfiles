@@ -1,9 +1,13 @@
 // ==UserScript==
 // @name         AI Chat Enter Guard
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.4
-// @description  Makes Enter/Shift+Enter insert a newline, Ctrl+Enter send, and blocks stray modified Enter chords on Gemini.
+// @version      0.2.0
+// @description  Makes Enter/Shift+Enter insert a newline, Ctrl+Enter send, and blocks stray modified Enter chords on Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
+// @match        https://www.google.com/search*
+// @match        https://www.google.com/aimode*
+// @match        https://google.com/search*
+// @match        https://google.com/aimode*
 // @grant        none
 // @noframes
 // @run-at       document-start
@@ -22,7 +26,7 @@
   // Pillar 1: Constants, Enums, Copy & Styles (future src/core/ + src/ui/*.css)
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.1.4',
+    VERSION: '0.2.0',
     GUARD_KEY: '__wfEnterGuard',
     STATUS_BAR_KEY: '__wfStatusBar',
     PILL_ID: 'enter-guard',
@@ -274,6 +278,15 @@
       const { display } = getComputedStyle(el);
       return display !== 'none' && display !== 'contents';
     },
+    insertTextareaNewline(editor) {
+      editor.focus();
+      if (document.execCommand('insertText', false, '\n')) return true;
+      const start = editor.selectionStart ?? editor.value.length;
+      const end = editor.selectionEnd ?? start;
+      editor.setRangeText('\n', start, end, 'end');
+      editor.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    },
   });
 
   // =========================================================================
@@ -388,7 +401,7 @@
   }
 
   // =========================================================================
-  // Pillar 4: Site Adapter Contract — Gemini (future src/adapters/gemini.js)
+  // Pillar 4A: Site Adapter — Gemini (future src/adapters/gemini.js)
   // =========================================================================
   const GEMINI_SEL = Object.freeze({
     container: 'input-container',
@@ -537,13 +550,7 @@
     },
     insertNewline(editor) {
       if (editor instanceof HTMLTextAreaElement) {
-        editor.focus();
-        if (document.execCommand('insertText', false, '\n')) return true;
-        const start = editor.selectionStart ?? editor.value.length;
-        const end = editor.selectionEnd ?? start;
-        editor.setRangeText('\n', start, end, 'end');
-        editor.dispatchEvent(new Event('input', { bubbles: true }));
-        return true;
+        return DomUtils.insertTextareaNewline(editor);
       }
 
       const synth = new KeyboardEvent('keydown', {
@@ -570,9 +577,111 @@
   });
 
   // =========================================================================
+  // Pillar 4B: Site Adapter — Google Search AI Mode (future src/adapters/search-ai.js)
+  // =========================================================================
+  const SEARCH_AI_SEL = Object.freeze({
+    sendBtn: 'button[data-xid="input-plate-send-button"]',
+    stopBtn: 'button[data-xid="ljhwxf"], button[aria-label="Stop"]',
+    popup: '[role="menu"], [role="listbox"]',
+  });
+
+  const SEARCH_AI_HOST_RE = /^(?:www\.)?google\.com$/;
+  const SEARCH_AI_MAX_ANCESTOR_STEPS = 10;
+
+  function isSearchAiUrl() {
+    if (location.pathname.startsWith('/aimode')) return true;
+    const params = new URLSearchParams(location.search);
+    return params.get('udm') === '50' || params.get('atvm') === '1';
+  }
+
+  function findSearchAiPlate(fromTextarea) {
+    if (fromTextarea instanceof HTMLTextAreaElement) {
+      let node = fromTextarea.parentElement;
+      for (let i = 0; i < SEARCH_AI_MAX_ANCESTOR_STEPS && node; i += 1, node = node.parentElement) {
+        if (node.querySelector(SEARCH_AI_SEL.sendBtn)) return node;
+      }
+      return null;
+    }
+    const sendBtn = document.querySelector(SEARCH_AI_SEL.sendBtn);
+    if (!sendBtn) return null;
+    let node = sendBtn.parentElement;
+    for (let i = 0; i < SEARCH_AI_MAX_ANCESTOR_STEPS && node; i += 1, node = node.parentElement) {
+      if (node.querySelector('textarea')) return node;
+    }
+    return null;
+  }
+
+  const SearchAiModeAdapter = Object.freeze({
+    id: 'search-ai-mode',
+    matches() {
+      return SEARCH_AI_HOST_RE.test(location.hostname) &&
+        (location.pathname === '/search' || location.pathname.startsWith('/aimode'));
+    },
+    isChatRoute() {
+      return isSearchAiUrl() || Boolean(findSearchAiPlate());
+    },
+    expectsComposer() {
+      return isSearchAiUrl();
+    },
+    ensurePageStyles() {},
+    getStatusBarMount() {
+      const plate = findSearchAiPlate();
+      const wrapper = plate?.parentElement;
+      if (DomUtils.isLayoutBox(wrapper)) {
+        return { parent: wrapper, mode: MOUNT_MODE.FLOW };
+      }
+      return null;
+    },
+    hasEditor() {
+      return Boolean(findSearchAiPlate()?.querySelector('textarea'));
+    },
+    findEditorFromEvent(e) {
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+      for (const node of path) {
+        if (!(node instanceof HTMLTextAreaElement)) continue;
+        if (findSearchAiPlate(node)) return node;
+      }
+      return null;
+    },
+    getComposerContainer(editor) {
+      return findSearchAiPlate(editor);
+    },
+    isPopupOpen() {
+      for (const node of document.querySelectorAll(SEARCH_AI_SEL.popup)) {
+        if (DomUtils.isVisible(node)) return true;
+      }
+      return false;
+    },
+    hasContent(editor) {
+      return editor instanceof HTMLTextAreaElement && editor.value.trim().length > 0;
+    },
+    findActiveStopButton(container) {
+      if (!container) return null;
+      const btn = container.querySelector(SEARCH_AI_SEL.stopBtn);
+      if (!(btn instanceof HTMLButtonElement)) return null;
+      const disabled = btn.disabled || btn.getAttribute('aria-disabled') === 'true';
+      return !disabled && DomUtils.isVisible(btn) ? btn : null;
+    },
+    inspectSendButton(container) {
+      if (!container) return { status: SEND_STATUS.NO_CONTAINER, button: null };
+      const btn = container.querySelector(SEARCH_AI_SEL.sendBtn);
+      if (!(btn instanceof HTMLButtonElement)) return { status: SEND_STATUS.MISSING, button: null };
+      if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') {
+        return { status: SEND_STATUS.DISABLED, button: btn };
+      }
+      if (!DomUtils.isVisible(btn)) return { status: SEND_STATUS.HIDDEN, button: btn };
+      return { status: SEND_STATUS.READY, button: btn };
+    },
+    insertNewline(editor) {
+      if (!(editor instanceof HTMLTextAreaElement)) return false;
+      return DomUtils.insertTextareaNewline(editor);
+    },
+  });
+
+  // =========================================================================
   // Pillar 5: Guard & Watchdog Controller (future src/core/guard.js)
   // =========================================================================
-  const ADAPTERS = [GeminiAdapter];
+  const ADAPTERS = [GeminiAdapter, SearchAiModeAdapter];
   const adapter = ADAPTERS.find((a) => a.matches());
   if (!adapter) return;
 
@@ -731,7 +840,9 @@
         }
 
         if (sendInfo.status === SEND_STATUS.DISABLED) {
-          flashPill(COPY.SEND_BUSY_LABEL, PILL_STATE.BUSY);
+          if (adapter.hasContent(editor, container)) {
+            flashPill(COPY.SEND_BUSY_LABEL, PILL_STATE.BUSY);
+          }
           return;
         }
 
