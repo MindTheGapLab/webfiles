@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI Chat Enter Guard
 // @namespace    MindTheGapLab.webfiles
-// @version      0.2.1
+// @version      0.2.2
 // @description  Makes Enter/Shift+Enter insert a newline, Ctrl+Enter send, and blocks stray modified Enter chords on Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
@@ -26,7 +26,7 @@
   // Pillar 1: Constants, Enums, Copy & Styles (future src/core/ + src/ui/*.css)
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.2.1',
+    VERSION: '0.2.2',
     GUARD_KEY: '__wfEnterGuard',
     STATUS_BAR_KEY: '__wfStatusBar',
     PILL_ID: 'enter-guard',
@@ -89,7 +89,7 @@
       'position:absolute',
       'left:0',
       'right:0',
-      'bottom:0',
+      `bottom:calc(${LAYOUT.FALLBACK_BOTTOM_PX}px + env(safe-area-inset-bottom, 0px))`,
       `height:${LAYOUT.BAR_HEIGHT_PX}px`,
       `z-index:${LAYOUT.EMBEDDED_Z_INDEX}`,
       'display:flex',
