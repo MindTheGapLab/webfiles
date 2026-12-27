@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI Chat Enter Guard
 // @namespace    MindTheGapLab.webfiles
-// @version      0.2.4
+// @version      0.2.5
 // @description  Makes Enter/Shift+Enter insert a newline, Ctrl+Enter send, and blocks stray modified Enter chords on Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
@@ -26,13 +26,16 @@
   // Pillar 1: Constants, Enums, Copy & Styles (future src/core/ + src/ui/*.css)
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.2.4',
+    VERSION: '0.2.5',
     GUARD_KEY: '__wfEnterGuard',
     STATUS_BAR_KEY: '__wfStatusBar',
     PILL_ID: 'enter-guard',
     LOG_PREFIX: '[wf-enter-guard]',
     STORAGE_KEY: 'wf:enter-guard:enabled',
+    DEBUG_STORAGE_KEY: 'wf:enter-guard:debug',
     HOST_ID: 'wf-status-bar-host',
+    DEBUG_HOST_ID: 'wf-enter-guard-debug-host',
+    DEBUG_LOG_LIMIT: 12,
   });
 
   const KEY = Object.freeze({
@@ -57,11 +60,13 @@
     OBSERVER_DEBOUNCE_MS: 250,
     FLASH_MS: 1200,
     BOOT_TIMEOUT_MS: 6000,
+    LONG_PRESS_MS: 600,
   });
 
   const LAYOUT = Object.freeze({
     HOST_Z_INDEX: 100,
     EMBEDDED_Z_INDEX: 1,
+    DEBUG_Z_INDEX: 2147483647,
     BAR_HEIGHT_PX: 32,
     DISCLAIMER_INNER_PX: 28,
     FALLBACK_BOTTOM_PX: 6,
@@ -127,6 +132,16 @@
     ].join(';'),
   });
 
+  const DEBUG_HOST_STYLE = [
+    'position:fixed',
+    'top:calc(4px + env(safe-area-inset-top, 0px))',
+    'left:8px',
+    'right:8px',
+    `z-index:${LAYOUT.DEBUG_Z_INDEX}`,
+    'pointer-events:none',
+    'visibility:visible',
+  ].join(';');
+
   const PILL_STATE = Object.freeze({
     OK: 'ok',
     OFF: 'off',
@@ -151,11 +166,11 @@
 
   const COPY = Object.freeze({
     ARMED_LABEL: 'enter:newline',
-    ARMED_TITLE: 'Enter / Shift+Enter: newline | Ctrl+Enter: send | Other Enter chords blocked (click to pause)',
+    ARMED_TITLE: 'Enter / Shift+Enter: newline | Ctrl+Enter: send | Long-press: debug HUD (click to pause)',
     PAUSED_LABEL: 'enter:native',
-    PAUSED_TITLE: 'Enter Guard paused — Enter uses native submit (click to re-enable)',
+    PAUSED_TITLE: 'Enter Guard paused — Enter uses native submit | Long-press: debug HUD (click to re-enable)',
     INIT_LABEL: 'enter:init',
-    INIT_TITLE: 'Enter Guard waiting for composer (click to pause)',
+    INIT_TITLE: 'Enter Guard waiting for composer | Long-press: debug HUD (click to pause)',
     STREAMING_LABEL: 'streaming...',
     SEND_BUSY_LABEL: 'send busy...',
     WARN_PREFIX: 'WARN:',
@@ -211,6 +226,8 @@
       line-height: 1.2;
       cursor: pointer;
       user-select: none;
+      -webkit-user-select: none;
+      touch-action: manipulation;
       transition: border-color 120ms ease, color 120ms ease, background 120ms ease;
     }
     .pill:hover { border-color: var(--wf-border-hover); color: var(--wf-fg-hover); }
@@ -222,6 +239,80 @@
     .pill[data-state="busy"] .dot { background: var(--wf-dot-busy); }
     .pill[data-state="warn"] { color: var(--wf-fg-warn); border-color: var(--wf-border-warn); background: var(--wf-bg-warn); }
     .pill[data-state="warn"] .dot { background: var(--wf-dot-warn); }
+  `;
+
+  const DEBUG_HUD_CSS = /* css */ `
+    :host {
+      all: initial;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    .hud {
+      pointer-events: auto;
+      max-width: 680px;
+      margin: 0 auto;
+      border-radius: 10px;
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      background: rgba(9, 9, 11, 0.94);
+      color: #e4e4e7;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+      overflow: hidden;
+      font-size: 11px;
+      line-height: 1.35;
+    }
+    .hdr {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      background: rgba(24, 24, 27, 0.96);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    .title {
+      flex: 1 1 auto;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: #7dd3fc;
+      font-weight: 600;
+      background: none;
+      border: none;
+      padding: 0;
+      text-align: left;
+      font: inherit;
+      cursor: pointer;
+    }
+    .btn {
+      flex: 0 0 auto;
+      padding: 3px 8px;
+      border-radius: 6px;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      background: rgba(39, 39, 42, 0.9);
+      color: #f4f4f5;
+      font: inherit;
+      cursor: pointer;
+    }
+    .btn.danger {
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fecaca;
+    }
+    .body {
+      margin: 0;
+      padding: 8px;
+      max-height: 42vh;
+      overflow: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font: inherit;
+      color: #d4d4d8;
+      -webkit-overflow-scrolling: touch;
+    }
+    .hud[data-collapsed="1"] .body {
+      display: none;
+    }
+    .hud[data-collapsed="1"] .hdr {
+      border-bottom: none;
+    }
   `;
 
   if (window[META.GUARD_KEY]) return;
@@ -292,8 +383,21 @@
       const { display } = getComputedStyle(el);
       return display !== 'none' && display !== 'contents';
     },
-    isMountable(el) {
-      return this.isLayoutBox(el) && this.isVisible(el);
+    inspectEl(name, el) {
+      if (!(el instanceof HTMLElement)) return { name, exists: false };
+      const r = el.getBoundingClientRect();
+      const s = getComputedStyle(el);
+      return {
+        name,
+        exists: true,
+        tag: el.tagName.toLowerCase(),
+        layoutBox: this.isLayoutBox(el),
+        visible: this.isVisible(el),
+        disp: s.display,
+        vis: s.visibility,
+        op: s.opacity,
+        rect: `${Math.round(r.width)}x${Math.round(r.height)}@${Math.round(r.top)}..${Math.round(r.bottom)}`,
+      };
     },
     insertTextareaNewline(editor) {
       editor.focus();
@@ -303,6 +407,28 @@
       editor.setRangeText('\n', start, end, 'end');
       editor.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
+    },
+    async copyText(text) {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(text);
+          return true;
+        }
+      } catch { /* fall through to textarea copy */ }
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+        document.body.appendChild(ta);
+        ta.select();
+        ta.setSelectionRange(0, text.length);
+        const ok = document.execCommand('copy');
+        ta.remove();
+        return ok;
+      } catch {
+        return false;
+      }
     },
   });
 
@@ -336,6 +462,7 @@
     }
 
     const handlers = new Map();
+    const longPressHandlers = new Map();
     let resolveMount = mountResolver || null;
 
     function attach(allowFixed = false) {
@@ -369,7 +496,16 @@
       setMountResolver(fn) {
         if (fn && !resolveMount) resolveMount = fn;
       },
-      setPill(id, { label, state: pillState = PILL_STATE.OK, title = '', onClick, allowFixed = false } = {}) {
+      getMountInfo() {
+        const r = host.isConnected ? host.getBoundingClientRect() : null;
+        return {
+          connected: host.isConnected,
+          mode: host.dataset.wfMode || null,
+          parentTag: host.parentElement?.tagName.toLowerCase() || null,
+          rect: r ? `${Math.round(r.width)}x${Math.round(r.height)}@${Math.round(r.top)}..${Math.round(r.bottom)}` : null,
+        };
+      },
+      setPill(id, { label, state: pillState = PILL_STATE.OK, title = '', onClick, onLongPress, allowFixed = false } = {}) {
         if (!attach(allowFixed)) {
           api.removePill(id);
           return;
@@ -381,8 +517,41 @@
           btn.type = 'button';
           btn.className = 'pill';
           btn.dataset.wfPillId = id;
-          btn.addEventListener('pointerdown', keepFocus);
+
+          let pressTimer = null;
+          let suppressClick = false;
+          const clearPress = () => {
+            if (pressTimer !== null) {
+              clearTimeout(pressTimer);
+              pressTimer = null;
+            }
+          };
+
+          btn.addEventListener('pointerdown', (ev) => {
+            keepFocus(ev);
+            clearPress();
+            const lp = longPressHandlers.get(id);
+            if (!lp) return;
+            pressTimer = setTimeout(() => {
+              pressTimer = null;
+              suppressClick = true;
+              lp();
+            }, TIMING.LONG_PRESS_MS);
+          });
+          btn.addEventListener('pointerup', clearPress);
+          btn.addEventListener('pointercancel', clearPress);
+          btn.addEventListener('pointerleave', clearPress);
           btn.addEventListener('mousedown', keepFocus);
+          btn.addEventListener('click', (ev) => {
+            if (suppressClick) {
+              suppressClick = false;
+              ev.preventDefault();
+              ev.stopPropagation();
+              return;
+            }
+            handlers.get(id)?.(ev);
+          });
+
           const dot = document.createElement('span');
           dot.className = 'dot';
           txt = document.createElement('span');
@@ -396,17 +565,14 @@
         if (txt && txt.textContent !== label) txt.textContent = label;
         if (btn.title !== title) btn.title = title;
 
-        const prev = handlers.get(id);
-        if (onClick !== undefined && prev !== onClick) {
-          if (prev) btn.removeEventListener('click', prev);
-          handlers.set(id, onClick);
-          if (onClick) btn.addEventListener('click', onClick);
-        }
+        if (onClick !== undefined) handlers.set(id, onClick);
+        if (onLongPress !== undefined) longPressHandlers.set(id, onLongPress);
       },
       removePill(id) {
         const btn = bar.querySelector(`[data-wf-pill-id="${id}"]`);
         if (btn) btn.remove();
         handlers.delete(id);
+        longPressHandlers.delete(id);
         if (isOwner && bar.children.length === 0 && host.isConnected) {
           host.remove();
         }
@@ -488,26 +654,37 @@
     },
     getStatusBarMount() {
       const memoryBox = document.querySelector(GEMINI_SEL.memoryContainer);
-      if (DomUtils.isMountable(memoryBox)) {
+      if (DomUtils.isLayoutBox(memoryBox)) {
         return { parent: memoryBox, mode: MOUNT_MODE.FLOW };
       }
       const disclaimer = document.querySelector(GEMINI_SEL.disclaimer);
-      if (DomUtils.isMountable(disclaimer)) {
+      if (DomUtils.isLayoutBox(disclaimer)) {
         return { parent: disclaimer, mode: MOUNT_MODE.OVERLAY };
       }
       const container = document.querySelector(GEMINI_SEL.container);
-      if (DomUtils.isMountable(container)) {
+      if (DomUtils.isLayoutBox(container)) {
         return { parent: container, mode: MOUNT_MODE.FLOW };
       }
       const inputArea = document.querySelector(GEMINI_SEL.inputArea);
       const inputAnchor = inputArea?.closest(GEMINI_SEL.inputAnchor);
-      if (DomUtils.isMountable(inputAnchor)) {
+      if (DomUtils.isLayoutBox(inputAnchor)) {
         return { parent: inputAnchor, mode: MOUNT_MODE.FLOW };
       }
-      if (DomUtils.isMountable(inputArea)) {
+      if (DomUtils.isLayoutBox(inputArea)) {
         return { parent: inputArea, mode: MOUNT_MODE.FLOW };
       }
       return null;
+    },
+    debugCandidates() {
+      const inputArea = document.querySelector(GEMINI_SEL.inputArea);
+      return [
+        DomUtils.inspectEl('memoryBox', document.querySelector(GEMINI_SEL.memoryContainer)),
+        DomUtils.inspectEl('disclaimer', document.querySelector(GEMINI_SEL.disclaimer)),
+        DomUtils.inspectEl('container', document.querySelector(GEMINI_SEL.container)),
+        DomUtils.inspectEl('inputAnchor', inputArea?.closest(GEMINI_SEL.inputAnchor) || null),
+        DomUtils.inspectEl('inputArea', inputArea),
+        DomUtils.inspectEl('editor', document.querySelector(GEMINI_SEL.editor)),
+      ];
     },
     hasEditor() {
       return Boolean(document.querySelector(GEMINI_SEL.editor));
@@ -643,10 +820,18 @@
     ensurePageStyles() {},
     getStatusBarMount() {
       const plate = findSearchAiPlate();
-      if (DomUtils.isMountable(plate)) {
+      if (DomUtils.isLayoutBox(plate)) {
         return { parent: plate, mode: MOUNT_MODE.BOTTOM_OVERLAY };
       }
       return null;
+    },
+    debugCandidates() {
+      const plate = findSearchAiPlate();
+      return [
+        DomUtils.inspectEl('plate', plate),
+        DomUtils.inspectEl('sendBtn', document.querySelector(SEARCH_AI_SEL.sendBtn)),
+        DomUtils.inspectEl('textarea', plate?.querySelector('textarea') || document.querySelector('textarea')),
+      ];
     },
     hasEditor() {
       return Boolean(findSearchAiPlate()?.querySelector('textarea'));
@@ -695,14 +880,19 @@
   });
 
   // =========================================================================
-  // Pillar 5: Guard & Watchdog Controller (future src/core/guard.js)
+  // Pillar 5: Guard, Watchdog & Opt-in Debug HUD (future src/core/guard.js)
   // =========================================================================
   const ADAPTERS = [GeminiAdapter, SearchAiModeAdapter];
   const adapter = ADAPTERS.find((a) => a.matches());
   if (!adapter) return;
 
+  const HASH_DEBUG_RE = /(?:^|[#&])wf-debug=([01])(?:&|$)/;
+
   const state = {
     enabled: Storage.readBool(META.STORAGE_KEY, true),
+    debug: Storage.readBool(META.DEBUG_STORAGE_KEY, false),
+    debugCollapsed: false,
+    debugLog: [],
     composing: false,
     lastCompEnd: -Infinity,
     composerSeen: false,
@@ -711,10 +901,149 @@
     warn: null,
   };
 
+  let debugHudEls = null;
+
+  function logDebug(type, detail) {
+    if (!state.debug) return;
+    state.debugLog.push({
+      t: Math.round(performance.now()),
+      type,
+      detail: detail ?? null,
+    });
+    if (state.debugLog.length > META.DEBUG_LOG_LIMIT) {
+      state.debugLog.splice(0, state.debugLog.length - META.DEBUG_LOG_LIMIT);
+    }
+    renderDebugHud();
+  }
+
+  function buildDebugSnapshot() {
+    return {
+      v: META.VERSION,
+      adapter: adapter.id,
+      url: `${location.origin}${location.pathname}${location.search}`,
+      vp: `${window.innerWidth}x${window.innerHeight}`,
+      enabled: state.enabled,
+      route: {
+        chat: adapter.isChatRoute(),
+        expects: adapter.expectsComposer(),
+        hasEditor: adapter.hasEditor(),
+        composerSeen: state.composerSeen,
+      },
+      warn: state.warn,
+      mount: window[META.STATUS_BAR_KEY]?.getMountInfo?.() || null,
+      candidates: adapter.debugCandidates(),
+      events: state.debugLog,
+    };
+  }
+
+  function setDebugEnabled(next, reason) {
+    state.debug = Boolean(next);
+    Storage.writeBool(META.DEBUG_STORAGE_KEY, state.debug);
+    if (state.debug) {
+      logDebug('debug-on', reason);
+    } else {
+      state.debugLog.length = 0;
+      renderDebugHud();
+    }
+  }
+
+  function applyHashDebug() {
+    const match = HASH_DEBUG_RE.exec(location.hash || '');
+    if (!match) return;
+    setDebugEnabled(match[1] === '1', `hash:${match[1]}`);
+  }
+
+  function renderDebugHud() {
+    if (!state.debug) {
+      const existing = document.getElementById(META.DEBUG_HOST_ID);
+      if (existing) existing.remove();
+      debugHudEls = null;
+      return;
+    }
+    if (!document.body) return;
+
+    if (!debugHudEls || !debugHudEls.host.isConnected) {
+      const prev = document.getElementById(META.DEBUG_HOST_ID);
+      if (prev) prev.remove();
+
+      const host = document.createElement('div');
+      host.id = META.DEBUG_HOST_ID;
+      host.style.cssText = DEBUG_HOST_STYLE;
+
+      const shadow = host.attachShadow({ mode: 'open' });
+      const css = document.createElement('style');
+      css.textContent = DEBUG_HUD_CSS;
+
+      const hud = document.createElement('div');
+      hud.className = 'hud';
+
+      const hdr = document.createElement('div');
+      hdr.className = 'hdr';
+
+      const titleBtn = document.createElement('button');
+      titleBtn.type = 'button';
+      titleBtn.className = 'title';
+      titleBtn.addEventListener('click', () => {
+        state.debugCollapsed = !state.debugCollapsed;
+        renderDebugHud();
+      });
+
+      const refreshBtn = document.createElement('button');
+      refreshBtn.type = 'button';
+      refreshBtn.className = 'btn';
+      refreshBtn.textContent = 'Sync';
+      refreshBtn.addEventListener('click', () => {
+        renderPill();
+        logDebug('manual-sync', location.pathname);
+      });
+
+      const copyBtn = document.createElement('button');
+      copyBtn.type = 'button';
+      copyBtn.className = 'btn';
+      copyBtn.textContent = 'Copy';
+      copyBtn.addEventListener('click', async () => {
+        const json = JSON.stringify(buildDebugSnapshot(), null, 2);
+        const ok = await DomUtils.copyText(json);
+        copyBtn.textContent = ok ? 'Copied' : 'Err';
+        setTimeout(() => { copyBtn.textContent = 'Copy'; }, TIMING.FLASH_MS);
+      });
+
+      const offBtn = document.createElement('button');
+      offBtn.type = 'button';
+      offBtn.className = 'btn danger';
+      offBtn.textContent = 'Off';
+      offBtn.addEventListener('click', () => setDebugEnabled(false, 'hud-off'));
+
+      const body = document.createElement('pre');
+      body.className = 'body';
+
+      hdr.append(titleBtn, refreshBtn, copyBtn, offBtn);
+      hud.append(hdr, body);
+      shadow.append(css, hud);
+      document.body.appendChild(host);
+
+      debugHudEls = { host, hud, titleBtn, body };
+    }
+
+    const snap = buildDebugSnapshot();
+    const chevron = state.debugCollapsed ? '▸' : '▾';
+    debugHudEls.hud.dataset.collapsed = state.debugCollapsed ? '1' : '0';
+    debugHudEls.titleBtn.textContent =
+      `${chevron} wf-debug v${META.VERSION} · ${snap.adapter} · mount:${snap.mount?.connected ? snap.mount.parentTag : 'none'}`;
+    if (!state.debugCollapsed) {
+      debugHudEls.body.textContent = JSON.stringify(snap, null, 2);
+    }
+  }
+
+  function onPillLongPress() {
+    setDebugEnabled(!state.debug, 'pill-long-press');
+  }
+
   function renderPill() {
     if (!document.body) return;
     if (!adapter.isChatRoute()) {
       window[META.STATUS_BAR_KEY]?.removePill(META.PILL_ID);
+      renderDebugHud();
       return;
     }
 
@@ -727,7 +1056,9 @@
         state: PILL_STATE.OFF,
         title: COPY.PAUSED_TITLE,
         onClick: onPillToggle,
+        onLongPress: onPillLongPress,
       });
+      renderDebugHud();
       return;
     }
 
@@ -737,7 +1068,9 @@
         state: state.transient.state,
         title: state.transient.title,
         onClick: onPillToggle,
+        onLongPress: onPillLongPress,
       });
+      renderDebugHud();
       return;
     }
     state.transient = null;
@@ -748,8 +1081,10 @@
         state: PILL_STATE.WARN,
         title: state.warn.title,
         onClick: onPillToggle,
+        onLongPress: onPillLongPress,
         allowFixed: true,
       });
+      renderDebugHud();
       return;
     }
 
@@ -758,7 +1093,9 @@
       state: state.composerSeen ? PILL_STATE.OK : PILL_STATE.OFF,
       title: state.composerSeen ? COPY.ARMED_TITLE : COPY.INIT_TITLE,
       onClick: onPillToggle,
+      onLongPress: onPillLongPress,
     });
+    renderDebugHud();
   }
 
   function onPillToggle() {
@@ -767,6 +1104,7 @@
     clearTimeout(state.transientTimer);
     state.transient = null;
     state.warn = null;
+    logDebug('toggle', state.enabled ? 'enabled' : 'paused');
     renderPill();
   }
 
@@ -792,6 +1130,7 @@
       label: `${COPY.WARN_PREFIX} ${reason}`,
       title: `${reason}${COPY.WARN_TITLE_SUFFIX}`,
     };
+    logDebug('warn', `${code}:${reason}`);
     renderPill();
   }
 
@@ -850,6 +1189,7 @@
         const sendInfo = adapter.inspectSendButton(container);
         if (sendInfo.status === SEND_STATUS.READY) {
           clearWarn();
+          logDebug('key-send', 'ok');
           renderPill();
           sendInfo.button.click();
           return;
@@ -875,7 +1215,9 @@
         if (adapter.isPopupOpen()) return;
         e.preventDefault();
         e.stopPropagation();
-        if (!adapter.insertNewline(editor)) {
+        const ok = adapter.insertNewline(editor);
+        logDebug('key-newline', ok ? 'ok' : 'fail');
+        if (!ok) {
           warnWatchdog(WARN_CODE.NEWLINE_FAIL, COPY.ERR_NEWLINE_FAIL, { editor });
         }
         return;
@@ -902,9 +1244,12 @@
     state.composing = false;
     state.lastCompEnd = -Infinity;
   }, true);
+  window.addEventListener('hashchange', applyHashDebug);
 
   function bootUI() {
     let timer = null;
+
+    applyHashDebug();
 
     function sync() {
       if (!adapter.isChatRoute()) {
@@ -927,6 +1272,7 @@
     observer.observe(document.body, { childList: true, subtree: true });
     window.addEventListener('popstate', sync);
 
+    logDebug('boot', location.pathname);
     sync();
 
     setTimeout(() => {
