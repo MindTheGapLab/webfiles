@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI Chat Enter Guard
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.3
+// @version      0.1.4
 // @description  Makes Enter/Shift+Enter insert a newline, Ctrl+Enter send, and blocks stray modified Enter chords on Gemini.
 // @match        https://gemini.google.com/*
 // @grant        none
@@ -22,7 +22,7 @@
   // Pillar 1: Constants, Enums, Copy & Styles (future src/core/ + src/ui/*.css)
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.1.3',
+    VERSION: '0.1.4',
     GUARD_KEY: '__wfEnterGuard',
     STATUS_BAR_KEY: '__wfStatusBar',
     PILL_ID: 'enter-guard',
@@ -393,6 +393,7 @@
   const GEMINI_SEL = Object.freeze({
     container: 'input-container',
     inputArea: 'input-area-v2',
+    inputAnchor: '.input-glow-anchor',
     editor: 'rich-textarea .ql-editor[contenteditable="true"][role="textbox"], personal-curation-document-editor-input textarea.prompt-textarea',
     sendBtn: '[data-test-id="send-button-container"] .send-button.submit button',
     sendBtnFallback: '[data-test-id="send-button-container"] button',
@@ -469,6 +470,10 @@
         return { parent: container, mode: MOUNT_MODE.FLOW };
       }
       const inputArea = document.querySelector(GEMINI_SEL.inputArea);
+      const inputAnchor = inputArea?.closest(GEMINI_SEL.inputAnchor);
+      if (DomUtils.isLayoutBox(inputAnchor)) {
+        return { parent: inputAnchor, mode: MOUNT_MODE.FLOW };
+      }
       if (DomUtils.isLayoutBox(inputArea)) {
         return { parent: inputArea, mode: MOUNT_MODE.FLOW };
       }
