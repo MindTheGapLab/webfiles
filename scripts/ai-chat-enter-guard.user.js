@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI Chat Enter Guard
 // @namespace    MindTheGapLab.webfiles
-// @version      0.2.3
+// @version      0.2.4
 // @description  Makes Enter/Shift+Enter insert a newline, Ctrl+Enter send, and blocks stray modified Enter chords on Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
@@ -11,7 +11,6 @@
 // @grant        none
 // @noframes
 // @run-at       document-start
-// @inject-into  auto
 // @author       MindTheGapLab
 // @homepageURL  https://github.com/MindTheGapLab/webfiles
 // @updateURL    https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/ai-chat-enter-guard.user.js
@@ -27,7 +26,7 @@
   // Pillar 1: Constants, Enums, Copy & Styles (future src/core/ + src/ui/*.css)
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.2.3',
+    VERSION: '0.2.4',
     GUARD_KEY: '__wfEnterGuard',
     STATUS_BAR_KEY: '__wfStatusBar',
     PILL_ID: 'enter-guard',
@@ -293,6 +292,9 @@
       const { display } = getComputedStyle(el);
       return display !== 'none' && display !== 'contents';
     },
+    isMountable(el) {
+      return this.isLayoutBox(el) && this.isVisible(el);
+    },
     insertTextareaNewline(editor) {
       editor.focus();
       if (document.execCommand('insertText', false, '\n')) return true;
@@ -486,23 +488,23 @@
     },
     getStatusBarMount() {
       const memoryBox = document.querySelector(GEMINI_SEL.memoryContainer);
-      if (DomUtils.isLayoutBox(memoryBox)) {
+      if (DomUtils.isMountable(memoryBox)) {
         return { parent: memoryBox, mode: MOUNT_MODE.FLOW };
       }
       const disclaimer = document.querySelector(GEMINI_SEL.disclaimer);
-      if (DomUtils.isLayoutBox(disclaimer)) {
+      if (DomUtils.isMountable(disclaimer)) {
         return { parent: disclaimer, mode: MOUNT_MODE.OVERLAY };
       }
       const container = document.querySelector(GEMINI_SEL.container);
-      if (DomUtils.isLayoutBox(container)) {
+      if (DomUtils.isMountable(container)) {
         return { parent: container, mode: MOUNT_MODE.FLOW };
       }
       const inputArea = document.querySelector(GEMINI_SEL.inputArea);
       const inputAnchor = inputArea?.closest(GEMINI_SEL.inputAnchor);
-      if (DomUtils.isLayoutBox(inputAnchor)) {
+      if (DomUtils.isMountable(inputAnchor)) {
         return { parent: inputAnchor, mode: MOUNT_MODE.FLOW };
       }
-      if (DomUtils.isLayoutBox(inputArea)) {
+      if (DomUtils.isMountable(inputArea)) {
         return { parent: inputArea, mode: MOUNT_MODE.FLOW };
       }
       return null;
@@ -641,7 +643,7 @@
     ensurePageStyles() {},
     getStatusBarMount() {
       const plate = findSearchAiPlate();
-      if (DomUtils.isLayoutBox(plate)) {
+      if (DomUtils.isMountable(plate)) {
         return { parent: plate, mode: MOUNT_MODE.BOTTOM_OVERLAY };
       }
       return null;
