@@ -25,26 +25,28 @@ Repository guidelines for AI coding agents and maintainers working on userstyles
 5. **Required Metadata Headers:** Every `.user.css` and `.user.js` file must declare `@author`, `@homepageURL`, `@updateURL`, and `@downloadURL`.
 6. **Trusted Types Safety on Google Properties:** Never use `innerHTML` or string-evaluated injection on `google.com` / `gemini.google.com`. Build all UI with `document.createElement`, `textContent`, and `append`.
 
-## Active Project: `scripts/ai-chat-enter-guard.user.js` (v0.2.5)
+## Active Project: `scripts/ai-chat-enter-guard.user.js` (v0.2.6)
 
 ### What, Why, Where, How
 
-- **Objective:** Standardized cross-platform chat Enter guard (`Enter` / `Shift+Enter` = newline, `Ctrl+Enter` = send, stray modified Enter chords blocked) with IME grace handling (`80ms`), popup/mention-menu awareness, streaming/busy feedback, and a clickable Shadow DOM status pill.
+- **Objective:** Standardized desktop-first chat Enter guard (`Enter` / `Shift+Enter` = newline, `Ctrl+Enter` = send, stray modified Enter chords blocked) with IME grace handling (`80ms`), popup/mention-menu awareness, streaming/busy feedback, and a clickable Shadow DOM status pill.
+- **Target Sequence (Desktop-First):** `Gemini` (solid) -> `Google Search AI Mode` (in progress) -> `Agy` -> `NotebookLM` -> `AI Studio`. Mobile iOS is deprioritized in favor of native iOS apps (`Enter` = send on phone vs. guarded on desktop physical keyboards).
 - **Architecture (5 Pillars in one file):**
   1. `META`, `KEY`, `TIMING`, `LAYOUT`, `MOUNT_MODE`, `HOST_STYLE`, `COPY`, `STATUS_BAR_CSS`, `DEBUG_HUD_CSS`
-  2. `InputClassifier`, `Storage`, `DomUtils`
-  3. `getOrCreateStatusBar` (shared `#wf-status-bar-host` Shadow DOM container; click toggles guard, ~600ms long-press toggles debug HUD)
+  2. `InputClassifier`, `Storage`, `DomUtils` (including `inspectNode`, `inspectAncestors`, and `probeComposers`)
+  3. `getOrCreateStatusBar` (shared `#wf-status-bar-host` Shadow DOM container; click toggles guard, right-click or ~600ms long-press toggles debug HUD)
   4. Site adapters: `GeminiAdapter` and `SearchAiModeAdapter`
-  5. Guard, 6s missing-composer watchdog, and opt-in top-viewport `DebugHUD` (`#wf-enter-guard-debug-host`, toggled via `#wf-debug=1` / `#wf-debug=0` URL hash or pill long-press; persists in `localStorage` under `wf:enter-guard:debug`)
+  5. Guard, 6s missing-composer watchdog, and opt-in top-viewport `DebugHUD` (`#wf-enter-guard-debug-host`, toggled via pill right-click/long-press only — no URL hash triggers; persists in `localStorage` under `wf:enter-guard:debug`; includes `Sync`, `3s` delayed frozen capture, `Copy` JSON, `Off`, and debug-only `ResizeObserver` + focus/mount/keydown traces)
 - **Mount Strategy & Lessons Learned:**
   - **Gemini:** `personal-curation-document-editor-input` (`FLOW`) -> `hallucination-disclaimer` (`OVERLAY`, hiding `.capabilities-disclaimer` via `visibility: hidden` so slot height stays intact) -> `input-container` / `.input-glow-anchor` / `input-area-v2` (`FLOW`).
-  - **Google Search AI Mode:** `BOTTOM_OVERLAY` inside the input plate (`bottom: calc(6px + env(safe-area-inset-bottom, 0px))`). Do **not** append an in-flow bar into the plate's parent wrapper (`div.UAbVe`) unless a scrimmed footer exists; doing so lifts the composer and exposes unscrimmed transcript text behind the pill.
-  - **Avoid `isVisible()` / rect checks in `getStatusBarMount()`:** In `v0.2.4`, gating mount targets on `getBoundingClientRect()` caused Angular custom elements (`hallucination-disclaimer`, `input-container`) to fail mount resolution and hide the pill completely. Always use `DomUtils.isLayoutBox()` for mount selection and rely on `#wf-debug=1` diagnostics to inspect collapsed containers.
+  - **Google Search AI Mode:** Currently `BOTTOM_OVERLAY` inside the input plate (`bottom: calc(6px + env(safe-area-inset-bottom, 0px))`). Do **not** append an in-flow bar into the plate's parent wrapper (`div.UAbVe`) unless a scrimmed footer exists; doing so lifts the composer and exposes unscrimmed transcript text behind the pill.
+  - **Avoid `isVisible()` / rect checks in `getStatusBarMount()`:** In `v0.2.4`, gating mount targets on `getBoundingClientRect()` caused Angular custom elements (`hallucination-disclaimer`, `input-container`) to fail mount resolution and hide the pill completely. Always use `DomUtils.isLayoutBox()` for mount selection and rely on the Debug HUD diagnostics to inspect collapsed containers.
   - **Do not add `@inject-into auto`:** Tested in `v0.2.3` for Orion Violentmonkey on Google Search; it was a no-op (global default is already `auto`) and was reverted in `v0.2.4`.
+  - **No URL hash triggers:** `#wf-debug=1` / `#wf-debug=0` was removed in `v0.2.6`; keep debug toggling strictly on the pill (right-click or long-press) and HUD **Off** button.
 
 ### Current Status & Open Follow-Ups (Handoff)
 
-- **Working:** Keyboard guard (`Enter` = newline, `Ctrl+Enter` = send) is stable on desktop Chrome/Safari and iOS Safari (wBlock). Pill mounting works cleanly on Gemini home, `/students`, `/scheduled`, `/notebook`, and Memory summary modal in Safari + wBlock.
-- **Open #1 — iOS Safari/wBlock active Gemini thread pill collapse:** On loaded Gemini chat threads in mobile Safari, the pill appears during initial load and disappears once the thread finishes hydrating (the gap below the composer collapses). **Next step:** Load the affected thread with `#wf-debug=1`, tap **Copy** in the debug HUD, and share the JSON snapshot to inspect `mount` and `candidates` (`disclaimer`, `container`, `inputAnchor`, `inputArea`).
-- **Open #2 — Orion iOS + Violentmonkey instability:** Violentmonkey on Orion iOS reports `Syntax error?` on `google.com/search` (AI Mode) and intermittently drops matched scripts; iOS Safari + wBlock is the primary verified mobile target for now.
-- **Open #3 — Logged-out Gemini splash pill (low priority, deferred):** Signed-out Gemini interstitial screens can still show the pill if `composerSeen` was previously latched; intentionally left untouched until core mounting on active threads is settled.
+- **Working:** Keyboard guard (`Enter` = newline, `Ctrl+Enter` = send) and Gemini desktop mounting are solid across macOS Crest (Violentmonkey) and Safari (wBlock).
+- **Open #1 — Desktop Google Search AI Mode pill placement:** Pill currently sits inside the composer plate (`BOTTOM_OVERLAY`). **Next step:** On a bottom-docked active Search AI Mode thread, right-click the pill to open the `v0.2.6` Debug HUD, copy the JSON (or use **3s** to capture unfocused/collapsed state), and inspect `ancestors` (`bg`, `ov`, `gapBtm`, `nextSibs`) so `v0.2.7` can move the pill cleanly below the plate without transcript bleed-through or bottom clipping.
+- **Open #2 — Logged-out Gemini splash pill (low priority, deferred):** Signed-out Gemini interstitial screens can still show the pill if `composerSeen` was previously latched; defer until desktop adapters are settled.
+- **Open #3 — Mobile iOS edge cases (deprioritized):** Orion iOS Violentmonkey instability and Safari hydrated-thread pill collapse are deferred while focusing on desktop browsers (`Gemini -> Search AI Mode -> Agy -> NotebookLM -> AI Studio`).

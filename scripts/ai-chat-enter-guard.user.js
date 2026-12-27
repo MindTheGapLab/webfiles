@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI Chat Enter Guard
 // @namespace    MindTheGapLab.webfiles
-// @version      0.2.5
+// @version      0.2.6
 // @description  Makes Enter/Shift+Enter insert a newline, Ctrl+Enter send, and blocks stray modified Enter chords on Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
@@ -26,7 +26,7 @@
   // Pillar 1: Constants, Enums, Copy & Styles (future src/core/ + src/ui/*.css)
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.2.5',
+    VERSION: '0.2.6',
     GUARD_KEY: '__wfEnterGuard',
     STATUS_BAR_KEY: '__wfStatusBar',
     PILL_ID: 'enter-guard',
@@ -35,7 +35,9 @@
     DEBUG_STORAGE_KEY: 'wf:enter-guard:debug',
     HOST_ID: 'wf-status-bar-host',
     DEBUG_HOST_ID: 'wf-enter-guard-debug-host',
-    DEBUG_LOG_LIMIT: 12,
+    DEBUG_LOG_LIMIT: 20,
+    DEBUG_ANCESTOR_DEPTH: 5,
+    DEBUG_SIBLING_LIMIT: 6,
   });
 
   const KEY = Object.freeze({
@@ -61,6 +63,7 @@
     FLASH_MS: 1200,
     BOOT_TIMEOUT_MS: 6000,
     LONG_PRESS_MS: 600,
+    DELAYED_SNAP_SEC: 3,
   });
 
   const LAYOUT = Object.freeze({
@@ -166,15 +169,15 @@
 
   const COPY = Object.freeze({
     ARMED_LABEL: 'enter:newline',
-    ARMED_TITLE: 'Enter / Shift+Enter: newline | Ctrl+Enter: send | Long-press: debug HUD (click to pause)',
+    ARMED_TITLE: 'Enter / Shift+Enter: newline | Ctrl+Enter: send | Right-click or long-press: debug HUD (click to pause)',
     PAUSED_LABEL: 'enter:native',
-    PAUSED_TITLE: 'Enter Guard paused — Enter uses native submit | Long-press: debug HUD (click to re-enable)',
+    PAUSED_TITLE: 'Enter Guard paused — Enter uses native submit | Right-click or long-press: debug HUD (click to re-enable)',
     INIT_LABEL: 'enter:init',
-    INIT_TITLE: 'Enter Guard waiting for composer | Long-press: debug HUD (click to pause)',
+    INIT_TITLE: 'Enter Guard waiting for composer | Right-click or long-press: debug HUD (click to pause)',
     STREAMING_LABEL: 'streaming...',
     SEND_BUSY_LABEL: 'send busy...',
     WARN_PREFIX: 'WARN:',
-    WARN_TITLE_SUFFIX: ' — check DevTools console (click to reset/toggle)',
+    WARN_TITLE_SUFFIX: ' — right-click or long-press pill for debug HUD (click to reset/toggle)',
     ERR_NO_COMPOSER: 'composer not found',
     ERR_NO_CONTAINER: 'composer container not found',
     ERR_NO_SEND: 'send button not found',
@@ -248,7 +251,7 @@
     }
     .hud {
       pointer-events: auto;
-      max-width: 680px;
+      max-width: 720px;
       margin: 0 auto;
       border-radius: 10px;
       border: 1px solid rgba(56, 189, 248, 0.45);
@@ -292,6 +295,11 @@
       font: inherit;
       cursor: pointer;
     }
+    .btn.active {
+      border-color: rgba(56, 189, 248, 0.7);
+      color: #7dd3fc;
+      background: rgba(12, 74, 110, 0.55);
+    }
     .btn.danger {
       border-color: rgba(239, 68, 68, 0.45);
       color: #fecaca;
@@ -299,7 +307,7 @@
     .body {
       margin: 0;
       padding: 8px;
-      max-height: 42vh;
+      max-height: 44vh;
       overflow: auto;
       white-space: pre-wrap;
       word-break: break-word;
@@ -338,6 +346,14 @@
     },
     shouldClearImeGrace(e) {
       return !e.isComposing && !this.isEnter(e) && !IGNORED_GRACE_CLEAR_KEYS.has(e.key);
+    },
+    formatMods(e) {
+      const mods = [];
+      if (e.ctrlKey) mods.push('C');
+      if (e.metaKey) mods.push('M');
+      if (e.altKey) mods.push('A');
+      if (e.shiftKey) mods.push('S');
+      return mods.length ? mods.join('+') : 'plain';
     },
   });
 
@@ -383,21 +399,125 @@
       const { display } = getComputedStyle(el);
       return display !== 'none' && display !== 'contents';
     },
+    formatRect(r) {
+      return `${Math.round(r.width)}x${Math.round(r.height)}@${Math.round(r.top)}..${Math.round(r.bottom)}`;
+    },
+    shortCls(el, max = 40) {
+      return typeof el?.className === 'string' ? el.className.trim().slice(0, max) : '';
+    },
+    normalizeBg(bg) {
+      return bg && bg !== 'rgba(0, 0, 0, 0)' && bg !== 'transparent' ? bg : 'transparent';
+    },
     inspectEl(name, el) {
       if (!(el instanceof HTMLElement)) return { name, exists: false };
       const r = el.getBoundingClientRect();
       const s = getComputedStyle(el);
+      const ov = s.overflowX === s.overflowY ? s.overflow : `${s.overflowX}/${s.overflowY}`;
       return {
         name,
         exists: true,
         tag: el.tagName.toLowerCase(),
         layoutBox: this.isLayoutBox(el),
         visible: this.isVisible(el),
+        pos: s.position,
         disp: s.display,
+        ov,
+        bg: this.normalizeBg(s.backgroundColor),
         vis: s.visibility,
         op: s.opacity,
-        rect: `${Math.round(r.width)}x${Math.round(r.height)}@${Math.round(r.top)}..${Math.round(r.bottom)}`,
+        mb: s.marginBottom !== '0px' ? s.marginBottom : undefined,
+        pb: s.paddingBottom !== '0px' ? s.paddingBottom : undefined,
+        rect: this.formatRect(r),
+        gapBtm: Math.round(window.innerHeight - r.bottom),
       };
+    },
+    inspectNode(el, includeSiblings = false) {
+      if (!(el instanceof HTMLElement)) return null;
+      const r = el.getBoundingClientRect();
+      const s = getComputedStyle(el);
+      const ov = s.overflowX === s.overflowY ? s.overflow : `${s.overflowX}/${s.overflowY}`;
+      const info = {
+        tag: el.tagName.toLowerCase(),
+        id: el.id || undefined,
+        cls: this.shortCls(el, 48) || undefined,
+        role: el.getAttribute('role') || undefined,
+        xid: el.getAttribute('data-xid') || el.getAttribute('data-test-id') || undefined,
+        pos: s.position,
+        disp: s.display,
+        dir: s.display.includes('flex') ? s.flexDirection : undefined,
+        ov,
+        z: s.zIndex !== 'auto' ? s.zIndex : undefined,
+        bg: this.normalizeBg(s.backgroundColor),
+        vis: s.visibility !== 'visible' ? s.visibility : undefined,
+        op: s.opacity !== '1' ? s.opacity : undefined,
+        mb: s.marginBottom !== '0px' ? s.marginBottom : undefined,
+        pb: s.paddingBottom !== '0px' ? s.paddingBottom : undefined,
+        rect: this.formatRect(r),
+        gapBtm: Math.round(window.innerHeight - r.bottom),
+        kids: el.children.length,
+      };
+      if (includeSiblings && el.parentElement) {
+        const siblings = [...el.parentElement.children];
+        const idx = siblings.indexOf(el);
+        const after = siblings
+          .slice(idx + 1, idx + 1 + META.DEBUG_SIBLING_LIMIT)
+          .filter((sib) => sib instanceof HTMLElement && sib.id !== META.HOST_ID && sib.id !== META.DEBUG_HOST_ID)
+          .map((sib) => {
+            const sr = sib.getBoundingClientRect();
+            const ss = getComputedStyle(sib);
+            return {
+              tag: sib.tagName.toLowerCase(),
+              id: sib.id || undefined,
+              cls: this.shortCls(sib, 32) || undefined,
+              pos: ss.position,
+              bg: this.normalizeBg(ss.backgroundColor),
+              h: Math.round(sr.height),
+              y: `${Math.round(sr.top)}..${Math.round(sr.bottom)}`,
+              vis: this.isVisible(sib),
+            };
+          });
+        if (after.length > 0) info.nextSibs = after;
+      }
+      return info;
+    },
+    inspectAncestors(startEl, depth = META.DEBUG_ANCESTOR_DEPTH) {
+      if (!(startEl instanceof HTMLElement)) return [];
+      const chain = [];
+      let cur = startEl;
+      for (let i = 0; i <= depth && cur instanceof HTMLElement; i += 1, cur = cur.parentElement) {
+        chain.push({ depth: i, ...this.inspectNode(cur, i < 3) });
+        if (cur === document.body) break;
+      }
+      return chain;
+    },
+    probeComposers(scopeRoot) {
+      const summarizeInput = (el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          tag: el.tagName.toLowerCase(),
+          cls: this.shortCls(el, 32) || undefined,
+          role: el.getAttribute('role') || undefined,
+          aria: el.getAttribute('aria-label')?.slice(0, 40) || undefined,
+          ph: el.getAttribute('placeholder')?.slice(0, 40) || undefined,
+          vis: this.isVisible(el),
+          rect: this.formatRect(r),
+        };
+      };
+      const textareas = [...document.querySelectorAll('textarea')].slice(0, 6).map(summarizeInput);
+      const editables = [...document.querySelectorAll('[contenteditable="true"]')].slice(0, 6).map(summarizeInput);
+      const scopedButtons = scopeRoot instanceof HTMLElement
+        ? [...scopeRoot.querySelectorAll('button')].slice(0, 12).map((b) => {
+            const r = b.getBoundingClientRect();
+            return {
+              xid: b.getAttribute('data-xid') || b.getAttribute('data-test-id') || undefined,
+              aria: b.getAttribute('aria-label')?.slice(0, 40) || undefined,
+              dis: b.disabled || b.getAttribute('aria-disabled') === 'true' || undefined,
+              vis: this.isVisible(b),
+              rect: this.formatRect(r),
+            };
+          })
+        : [];
+      return { textareas, editables, scopedButtons };
     },
     insertTextareaNewline(editor) {
       editor.focus();
@@ -500,9 +620,12 @@
         const r = host.isConnected ? host.getBoundingClientRect() : null;
         return {
           connected: host.isConnected,
+          visible: DomUtils.isVisible(host),
           mode: host.dataset.wfMode || null,
           parentTag: host.parentElement?.tagName.toLowerCase() || null,
-          rect: r ? `${Math.round(r.width)}x${Math.round(r.height)}@${Math.round(r.top)}..${Math.round(r.bottom)}` : null,
+          parentCls: DomUtils.shortCls(host.parentElement, 40) || null,
+          rect: r ? DomUtils.formatRect(r) : null,
+          gapBtm: r ? Math.round(window.innerHeight - r.bottom) : null,
         };
       },
       setPill(id, { label, state: pillState = PILL_STATE.OK, title = '', onClick, onLongPress, allowFixed = false } = {}) {
@@ -528,6 +651,7 @@
           };
 
           btn.addEventListener('pointerdown', (ev) => {
+            if (ev.button !== 0) return;
             keepFocus(ev);
             clearPress();
             const lp = longPressHandlers.get(id);
@@ -535,13 +659,23 @@
             pressTimer = setTimeout(() => {
               pressTimer = null;
               suppressClick = true;
-              lp();
+              lp('pill-long-press');
             }, TIMING.LONG_PRESS_MS);
           });
           btn.addEventListener('pointerup', clearPress);
           btn.addEventListener('pointercancel', clearPress);
           btn.addEventListener('pointerleave', clearPress);
-          btn.addEventListener('mousedown', keepFocus);
+          btn.addEventListener('mousedown', (ev) => {
+            if (ev.button === 0) keepFocus(ev);
+          });
+          btn.addEventListener('contextmenu', (ev) => {
+            const lp = longPressHandlers.get(id);
+            if (!lp) return;
+            ev.preventDefault();
+            ev.stopPropagation();
+            clearPress();
+            lp('pill-contextmenu');
+          });
           btn.addEventListener('click', (ev) => {
             if (suppressClick) {
               suppressClick = false;
@@ -675,6 +809,15 @@
       }
       return null;
     },
+    getPrimaryEditor() {
+      return document.querySelector(GEMINI_SEL.editor);
+    },
+    debugAnchor() {
+      return document.querySelector(GEMINI_SEL.memoryContainer) ||
+        document.querySelector(GEMINI_SEL.disclaimer) ||
+        document.querySelector(GEMINI_SEL.container) ||
+        document.querySelector(GEMINI_SEL.inputArea);
+    },
     debugCandidates() {
       const inputArea = document.querySelector(GEMINI_SEL.inputArea);
       return [
@@ -687,7 +830,7 @@
       ];
     },
     hasEditor() {
-      return Boolean(document.querySelector(GEMINI_SEL.editor));
+      return Boolean(this.getPrimaryEditor());
     },
     findEditorFromEvent(e) {
       const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
@@ -825,6 +968,12 @@
       }
       return null;
     },
+    getPrimaryEditor() {
+      return findSearchAiPlate()?.querySelector('textarea') || null;
+    },
+    debugAnchor() {
+      return findSearchAiPlate();
+    },
     debugCandidates() {
       const plate = findSearchAiPlate();
       return [
@@ -834,7 +983,7 @@
       ];
     },
     hasEditor() {
-      return Boolean(findSearchAiPlate()?.querySelector('textarea'));
+      return Boolean(this.getPrimaryEditor());
     },
     findEditorFromEvent(e) {
       const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
@@ -886,13 +1035,13 @@
   const adapter = ADAPTERS.find((a) => a.matches());
   if (!adapter) return;
 
-  const HASH_DEBUG_RE = /(?:^|[#&])wf-debug=([01])(?:&|$)/;
-
   const state = {
     enabled: Storage.readBool(META.STORAGE_KEY, true),
     debug: Storage.readBool(META.DEBUG_STORAGE_KEY, false),
     debugCollapsed: false,
     debugLog: [],
+    debugFrozenSnap: null,
+    debugCountdownLeft: 0,
     composing: false,
     lastCompEnd: -Infinity,
     composerSeen: false,
@@ -902,6 +1051,57 @@
   };
 
   let debugHudEls = null;
+  let debugCountdownTimer = null;
+  let debugResizeObs = null;
+  let debugObservedAnchor = null;
+  let lastDebugAnchorSize = null;
+  let lastDebugMountSig = null;
+
+  function clearDebugCountdown() {
+    if (debugCountdownTimer !== null) {
+      clearInterval(debugCountdownTimer);
+      debugCountdownTimer = null;
+    }
+    state.debugCountdownLeft = 0;
+  }
+
+  function disconnectDebugResizeObserver() {
+    if (debugResizeObs) {
+      debugResizeObs.disconnect();
+      debugResizeObs = null;
+    }
+    debugObservedAnchor = null;
+    lastDebugAnchorSize = null;
+  }
+
+  function syncDebugResizeObserver() {
+    if (!state.debug || typeof ResizeObserver !== 'function') {
+      disconnectDebugResizeObserver();
+      return;
+    }
+    const anchor = adapter.debugAnchor();
+    if (!(anchor instanceof HTMLElement) || !anchor.isConnected) {
+      disconnectDebugResizeObserver();
+      return;
+    }
+    if (anchor === debugObservedAnchor && debugResizeObs) return;
+
+    disconnectDebugResizeObserver();
+    debugObservedAnchor = anchor;
+    const initRect = anchor.getBoundingClientRect();
+    lastDebugAnchorSize = `${Math.round(initRect.width)}x${Math.round(initRect.height)}`;
+    debugResizeObs = new ResizeObserver(() => {
+      if (!state.debug || !anchor.isConnected) return;
+      const r = anchor.getBoundingClientRect();
+      const next = `${Math.round(r.width)}x${Math.round(r.height)}`;
+      if (next !== lastDebugAnchorSize) {
+        const prev = lastDebugAnchorSize;
+        lastDebugAnchorSize = next;
+        logDebug('anchor-resize', `${prev}->${next}@${Math.round(r.top)}..${Math.round(r.bottom)}`);
+      }
+    });
+    debugResizeObs.observe(anchor);
+  }
 
   function logDebug(type, detail) {
     if (!state.debug) return;
@@ -916,12 +1116,31 @@
     renderDebugHud();
   }
 
-  function buildDebugSnapshot() {
+  function buildDebugSnapshot(captureReason = 'live') {
+    const editor = adapter.getPrimaryEditor();
+    const container = editor ? adapter.getComposerContainer(editor) : null;
+    const anchor = adapter.debugAnchor();
+    const mountInfo = window[META.STATUS_BAR_KEY]?.getMountInfo?.() || null;
+    const sendInfo = adapter.inspectSendButton(container);
+    const stopBtn = adapter.findActiveStopButton(container);
+    const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    const vv = window.visualViewport;
+
     return {
       v: META.VERSION,
+      capture: captureReason,
       adapter: adapter.id,
       url: `${location.origin}${location.pathname}${location.search}`,
-      vp: `${window.innerWidth}x${window.innerHeight}`,
+      env: {
+        vp: `${window.innerWidth}x${window.innerHeight}`,
+        vvp: vv
+          ? `${Math.round(vv.width)}x${Math.round(vv.height)}@y${Math.round(vv.offsetTop)}@${Number(vv.scale.toFixed(2))}x`
+          : null,
+        dpr: window.devicePixelRatio,
+        pointer: window.matchMedia?.('(pointer: coarse)').matches ? 'coarse' : 'fine',
+        touch: navigator.maxTouchPoints || 0,
+        ua: navigator.userAgent,
+      },
       enabled: state.enabled,
       route: {
         chat: adapter.isChatRoute(),
@@ -929,9 +1148,26 @@
         hasEditor: adapter.hasEditor(),
         composerSeen: state.composerSeen,
       },
+      composer: {
+        hasContent: editor ? adapter.hasContent(editor, container) : false,
+        popupOpen: adapter.isPopupOpen(),
+        stopActive: Boolean(stopBtn),
+        sendStatus: sendInfo.status,
+        sendBtn: sendInfo.button ? DomUtils.inspectEl('send', sendInfo.button) : null,
+        activeEl: active ? {
+          tag: active.tagName.toLowerCase(),
+          id: active.id || undefined,
+          cls: DomUtils.shortCls(active, 32) || undefined,
+          role: active.getAttribute('role') || undefined,
+          ce: active.isContentEditable || undefined,
+          isEditor: active === editor,
+        } : null,
+      },
       warn: state.warn,
-      mount: window[META.STATUS_BAR_KEY]?.getMountInfo?.() || null,
+      mount: mountInfo,
       candidates: adapter.debugCandidates(),
+      ancestors: DomUtils.inspectAncestors(anchor),
+      probe: DomUtils.probeComposers(container || anchor),
       events: state.debugLog,
     };
   }
@@ -939,18 +1175,41 @@
   function setDebugEnabled(next, reason) {
     state.debug = Boolean(next);
     Storage.writeBool(META.DEBUG_STORAGE_KEY, state.debug);
+    clearDebugCountdown();
+    state.debugFrozenSnap = null;
     if (state.debug) {
+      lastDebugMountSig = null;
+      syncDebugResizeObserver();
       logDebug('debug-on', reason);
     } else {
       state.debugLog.length = 0;
+      lastDebugMountSig = null;
+      disconnectDebugResizeObserver();
       renderDebugHud();
     }
   }
 
-  function applyHashDebug() {
-    const match = HASH_DEBUG_RE.exec(location.hash || '');
-    if (!match) return;
-    setDebugEnabled(match[1] === '1', `hash:${match[1]}`);
+  function startDelayedCapture() {
+    if (debugCountdownTimer !== null) {
+      clearDebugCountdown();
+      renderDebugHud();
+      return;
+    }
+    state.debugFrozenSnap = null;
+    state.debugCountdownLeft = TIMING.DELAYED_SNAP_SEC;
+    renderDebugHud();
+
+    debugCountdownTimer = setInterval(() => {
+      state.debugCountdownLeft -= 1;
+      if (state.debugCountdownLeft <= 0) {
+        clearDebugCountdown();
+        const snap = buildDebugSnapshot(`delayed-${TIMING.DELAYED_SNAP_SEC}s`);
+        state.debugFrozenSnap = snap;
+        logDebug('delayed-snap', snap.mount?.rect || 'unmounted');
+      } else {
+        renderDebugHud();
+      }
+    }, 1000);
   }
 
   function renderDebugHud() {
@@ -961,6 +1220,8 @@
       return;
     }
     if (!document.body) return;
+
+    syncDebugResizeObserver();
 
     if (!debugHudEls || !debugHudEls.host.isConnected) {
       const prev = document.getElementById(META.DEBUG_HOST_ID);
@@ -988,21 +1249,32 @@
         renderDebugHud();
       });
 
-      const refreshBtn = document.createElement('button');
-      refreshBtn.type = 'button';
-      refreshBtn.className = 'btn';
-      refreshBtn.textContent = 'Sync';
-      refreshBtn.addEventListener('click', () => {
+      const syncBtn = document.createElement('button');
+      syncBtn.type = 'button';
+      syncBtn.className = 'btn';
+      syncBtn.textContent = 'Sync';
+      syncBtn.title = 'Unfreeze and re-sync pill & live snapshot';
+      syncBtn.addEventListener('click', () => {
+        clearDebugCountdown();
+        state.debugFrozenSnap = null;
         renderPill();
         logDebug('manual-sync', location.pathname);
       });
+
+      const delayBtn = document.createElement('button');
+      delayBtn.type = 'button';
+      delayBtn.className = 'btn';
+      delayBtn.textContent = `${TIMING.DELAYED_SNAP_SEC}s`;
+      delayBtn.title = `Capture and freeze snapshot after ${TIMING.DELAYED_SNAP_SEC}s (useful for unfocused/collapsed states)`;
+      delayBtn.addEventListener('click', startDelayedCapture);
 
       const copyBtn = document.createElement('button');
       copyBtn.type = 'button';
       copyBtn.className = 'btn';
       copyBtn.textContent = 'Copy';
       copyBtn.addEventListener('click', async () => {
-        const json = JSON.stringify(buildDebugSnapshot(), null, 2);
+        const snap = state.debugFrozenSnap || buildDebugSnapshot('copy');
+        const json = JSON.stringify(snap, null, 2);
         const ok = await DomUtils.copyText(json);
         copyBtn.textContent = ok ? 'Copied' : 'Err';
         setTimeout(() => { copyBtn.textContent = 'Copy'; }, TIMING.FLASH_MS);
@@ -1017,32 +1289,56 @@
       const body = document.createElement('pre');
       body.className = 'body';
 
-      hdr.append(titleBtn, refreshBtn, copyBtn, offBtn);
+      hdr.append(titleBtn, syncBtn, delayBtn, copyBtn, offBtn);
       hud.append(hdr, body);
       shadow.append(css, hud);
       document.body.appendChild(host);
 
-      debugHudEls = { host, hud, titleBtn, body };
+      debugHudEls = { host, hud, titleBtn, delayBtn, body };
     }
 
-    const snap = buildDebugSnapshot();
+    const snap = state.debugFrozenSnap || buildDebugSnapshot('live');
     const chevron = state.debugCollapsed ? '▸' : '▾';
+    const modeTag = state.debugFrozenSnap ? ' · FROZEN' : '';
     debugHudEls.hud.dataset.collapsed = state.debugCollapsed ? '1' : '0';
     debugHudEls.titleBtn.textContent =
-      `${chevron} wf-debug v${META.VERSION} · ${snap.adapter} · mount:${snap.mount?.connected ? snap.mount.parentTag : 'none'}`;
+      `${chevron} wf-debug v${META.VERSION} · ${snap.adapter} · mount:${snap.mount?.connected ? snap.mount.parentTag : 'none'}${modeTag}`;
+
+    if (state.debugCountdownLeft > 0) {
+      debugHudEls.delayBtn.textContent = `${state.debugCountdownLeft}s...`;
+      debugHudEls.delayBtn.classList.add('active');
+    } else if (state.debugFrozenSnap) {
+      debugHudEls.delayBtn.textContent = `${TIMING.DELAYED_SNAP_SEC}s*`;
+      debugHudEls.delayBtn.classList.add('active');
+    } else {
+      debugHudEls.delayBtn.textContent = `${TIMING.DELAYED_SNAP_SEC}s`;
+      debugHudEls.delayBtn.classList.remove('active');
+    }
+
     if (!state.debugCollapsed) {
       debugHudEls.body.textContent = JSON.stringify(snap, null, 2);
     }
   }
 
-  function onPillLongPress() {
-    setDebugEnabled(!state.debug, 'pill-long-press');
+  function onPillDebugToggle(source) {
+    setDebugEnabled(!state.debug, source || 'pill-long-press');
+  }
+
+  function trackDebugMountChange() {
+    if (!state.debug) return;
+    const m = window[META.STATUS_BAR_KEY]?.getMountInfo?.();
+    const sig = m ? `${m.connected}|${m.mode}|${m.parentTag}|${m.rect}` : 'none';
+    if (sig !== lastDebugMountSig) {
+      lastDebugMountSig = sig;
+      logDebug('mount-change', sig);
+    }
   }
 
   function renderPill() {
     if (!document.body) return;
     if (!adapter.isChatRoute()) {
       window[META.STATUS_BAR_KEY]?.removePill(META.PILL_ID);
+      trackDebugMountChange();
       renderDebugHud();
       return;
     }
@@ -1056,8 +1352,9 @@
         state: PILL_STATE.OFF,
         title: COPY.PAUSED_TITLE,
         onClick: onPillToggle,
-        onLongPress: onPillLongPress,
+        onLongPress: onPillDebugToggle,
       });
+      trackDebugMountChange();
       renderDebugHud();
       return;
     }
@@ -1068,8 +1365,9 @@
         state: state.transient.state,
         title: state.transient.title,
         onClick: onPillToggle,
-        onLongPress: onPillLongPress,
+        onLongPress: onPillDebugToggle,
       });
+      trackDebugMountChange();
       renderDebugHud();
       return;
     }
@@ -1081,9 +1379,10 @@
         state: PILL_STATE.WARN,
         title: state.warn.title,
         onClick: onPillToggle,
-        onLongPress: onPillLongPress,
+        onLongPress: onPillDebugToggle,
         allowFixed: true,
       });
+      trackDebugMountChange();
       renderDebugHud();
       return;
     }
@@ -1093,8 +1392,9 @@
       state: state.composerSeen ? PILL_STATE.OK : PILL_STATE.OFF,
       title: state.composerSeen ? COPY.ARMED_TITLE : COPY.INIT_TITLE,
       onClick: onPillToggle,
-      onLongPress: onPillLongPress,
+      onLongPress: onPillDebugToggle,
     });
+    trackDebugMountChange();
     renderDebugHud();
   }
 
@@ -1157,10 +1457,18 @@
         return;
       }
 
-      if (state.composing || e.isComposing) return;
+      const mods = InputClassifier.formatMods(e);
+
+      if (state.composing || e.isComposing) {
+        logDebug('key-enter', `${mods}:ime-composing`);
+        return;
+      }
 
       const editor = adapter.findEditorFromEvent(e);
-      if (!editor) return;
+      if (!editor) {
+        logDebug('key-enter', `${mods}:outside-editor`);
+        return;
+      }
 
       if (performance.now() - state.lastCompEnd < TIMING.IME_GRACE_MS) {
         state.lastCompEnd = -Infinity;
@@ -1168,6 +1476,7 @@
           e.preventDefault();
           e.stopPropagation();
         }
+        logDebug('key-enter', `${mods}:ime-grace`);
         return;
       }
 
@@ -1182,6 +1491,7 @@
         if (e.repeat) return;
 
         if (adapter.findActiveStopButton(container)) {
+          logDebug('key-send', 'streaming-busy');
           flashPill(COPY.STREAMING_LABEL, PILL_STATE.BUSY);
           return;
         }
@@ -1196,12 +1506,14 @@
         }
 
         if (sendInfo.status === SEND_STATUS.DISABLED) {
+          logDebug('key-send', 'disabled');
           if (adapter.hasContent(editor, container)) {
             flashPill(COPY.SEND_BUSY_LABEL, PILL_STATE.BUSY);
           }
           return;
         }
 
+        logDebug('key-send', `missing:${sendInfo.status}`);
         if (adapter.hasContent(editor, container)) {
           const reason = sendInfo.status === SEND_STATUS.NO_CONTAINER
             ? COPY.ERR_NO_CONTAINER
@@ -1212,7 +1524,10 @@
       }
 
       if (InputClassifier.isPlainEnter(e)) {
-        if (adapter.isPopupOpen()) return;
+        if (adapter.isPopupOpen()) {
+          logDebug('key-enter', 'plain:pass-popup');
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
         const ok = adapter.insertNewline(editor);
@@ -1223,18 +1538,33 @@
         return;
       }
 
-      if (InputClassifier.isShiftEnter(e)) return;
+      if (InputClassifier.isShiftEnter(e)) {
+        logDebug('key-enter', 'S:pass-native');
+        return;
+      }
 
       // Fail-closed: swallow any other modified Enter chord (Option+Enter, Cmd+Enter, etc.).
       e.preventDefault();
       e.stopPropagation();
+      logDebug('key-enter', `${mods}:blocked`);
     } catch (err) {
       warnWatchdog(WARN_CODE.KEYDOWN_ERR, COPY.ERR_KEYDOWN, err);
     }
   }
 
+  function onDebugFocusChange(ev) {
+    if (!state.debug) return;
+    const editor = adapter.findEditorFromEvent(ev);
+    if (!editor) return;
+    const anchor = adapter.debugAnchor();
+    const rect = anchor instanceof HTMLElement ? DomUtils.formatRect(anchor.getBoundingClientRect()) : 'none';
+    logDebug(ev.type === 'focusin' ? 'editor-focus' : 'editor-blur', rect);
+  }
+
   window.addEventListener('keydown', onKeyDown, true);
   window.addEventListener('keyup', clearImeGraceIfReady, true);
+  window.addEventListener('focusin', onDebugFocusChange, true);
+  window.addEventListener('focusout', onDebugFocusChange, true);
   window.addEventListener('compositionstart', () => { state.composing = true; }, true);
   window.addEventListener('compositionend', () => {
     state.composing = false;
@@ -1244,12 +1574,9 @@
     state.composing = false;
     state.lastCompEnd = -Infinity;
   }, true);
-  window.addEventListener('hashchange', applyHashDebug);
 
   function bootUI() {
     let timer = null;
-
-    applyHashDebug();
 
     function sync() {
       if (!adapter.isChatRoute()) {
