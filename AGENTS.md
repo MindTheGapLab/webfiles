@@ -67,12 +67,12 @@ Repository guidelines for AI coding agents and maintainers working on userstyles
   - Shares `window.__wfStatusBar` cleanly with `ai-chat-enter-guard.user.js` regardless of script load order, with full standalone fallback if installed alone.
   - Persists state in `localStorage` under `wf:search-ai:hide-rhs` (default `true` = hidden).
 
-## Companion Project: `scripts/ai-chat-navigator.user.js` (v0.1.0)
+## Companion Project: `scripts/ai-chat-navigator.user.js` (v0.1.1)
 
 - **Objective:** Replicate Google AI Studio's proportional right-edge minimap scrollbar (`ms-items-scrollbar` style) for Gemini and Google Search AI Mode with zero mutations to Angular or Wiz DOM trees.
 - **Implementation Notes:**
   - **Adapters:**
     - `GeminiAdapter`: scrolls `infinite-scroller[data-test-id="chat-history-container"]`, discovers turns via `user-query` (and sibling `model-response` for `h2`/`h3` section headings), and aligns the rail to the scroller's right edge so Canvas / side panels stay unobstructed.
-    - `SearchAiModeAdapter`: scrolls `window`, discovers turns via `div[data-scope-id="turn"]`, strips the `"AI Mode reply for "` prefix from the turn heading for previews, and excludes `[data-container-id="rhs-col"]` when collecting `h2`/`h3` section headings.
-  - **Scroll Hot-Path Discipline:** Turn offsets are measured in a single batched read pass on debounced mutations, `ResizeObserver`, and `data-wf-hide-rhs` attribute changes; the passive `scroll` listener only updates the viewport handle and active capsule from cached offsets inside `requestAnimationFrame`.
-  - **UX & Shared Status Bar:** Includes top/bottom jump chevrons, click-and-drag handle scrubbing, click-to-jump track, and a left-popping hover popover listing the turn preview plus up to 12 clickable `h2`/`h3` section links. Registers a conditional `nav:on` / `nav:off` pill in `window.__wfStatusBar` (persisted in `localStorage` under `wf:chat-nav:enabled`) whenever `>= 2` turns exist.
+    - `SearchAiModeAdapter`: scrolls `window`, discovers turns via `div[data-scope-id="turn"]`, strips the `"AI Mode reply for "` prefix from the turn heading for previews, skips `/^You sent:/i` alongside `/^AI Mode reply/i` in `extractSearchAiSections()`, excludes `[data-container-id="rhs-col"]`, and offsets the rail (`top: 132px`, `z-index: 2000`) clear of the sticky Search header.
+  - **Scroll Hot-Path Discipline:** Turn offsets are measured in a single batched read pass on debounced mutations, `ResizeObserver`, and `data-wf-hide-rhs` attribute changes; the passive `scroll` listener only updates the viewport handle, active capsule, rail counter, and status pill from cached offsets inside `requestAnimationFrame` (and dismisses any open hover popover on scroll).
+  - **UX & Shared Status Bar:** Includes top/bottom jump chevrons, a compact `N/M` rail footer counter (`28px` rail width, popover `right: 34px`), click-and-drag handle scrubbing, click-to-jump track, and a left-popping hover popover listing `#N/M` + turn preview plus up to 12 clickable `h2`/`h3` section links. Registers a conditional `nav:N/M` / `nav:off` pill in `window.__wfStatusBar` (with `getMountInfo()` contract parity, persisted in `localStorage` under `wf:chat-nav:enabled`) whenever `>= 2` turns exist.

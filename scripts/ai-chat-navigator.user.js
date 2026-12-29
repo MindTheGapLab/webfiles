@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI Chat Navigator
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.0
+// @version      0.1.1
 // @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, and intra-turn section navigation for Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
@@ -26,7 +26,7 @@
   // Pillar 1: Constants, Layout & Shadow DOM Styles
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.1.0',
+    VERSION: '0.1.1',
     SCRIPT_KEY: '__wfChatNavigator',
     STATUS_BAR_KEY: '__wfStatusBar',
     STATUS_HOST_ID: 'wf-status-bar-host',
@@ -44,7 +44,7 @@
   });
 
   const LAYOUT = Object.freeze({
-    RAIL_Z_INDEX: 120,
+    RAIL_Z_INDEX: 2000,
     HOST_Z_INDEX: 100,
     EMBEDDED_Z_INDEX: 1,
     BAR_HEIGHT_PX: 32,
@@ -59,9 +59,10 @@
     SCROLL_TOP_MARGIN_GEMINI: 16,
     SCROLL_TOP_MARGIN_SEARCH: 76,
     RAIL_TOP_PX: 72,
+    RAIL_TOP_SEARCH_PX: 132,
     RAIL_BOTTOM_PX: 88,
     RAIL_RIGHT_GAP_PX: 6,
-    RAIL_WIDTH_PX: 22,
+    RAIL_WIDTH_PX: 28,
     MAX_ANCESTOR_STEPS: 10,
   });
 
@@ -235,6 +236,19 @@
       height: 13px;
       display: block;
     }
+    .rail-count {
+      flex: 0 0 auto;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 9.5px;
+      line-height: 1.1;
+      color: rgba(212, 212, 216, 0.55);
+      text-align: center;
+      letter-spacing: -0.02em;
+      margin-bottom: 2px;
+      white-space: nowrap;
+      pointer-events: none;
+      font-variant-numeric: tabular-nums;
+    }
     .track {
       position: relative;
       flex: 1 1 auto;
@@ -284,7 +298,7 @@
       position: absolute;
       left: 50%;
       transform: translate(-50%, -50%);
-      width: 22px;
+      width: 24px;
       height: 16px;
       padding: 0;
       border: none;
@@ -321,7 +335,7 @@
     }
     .popover {
       position: absolute;
-      right: 28px;
+      right: 34px;
       top: 0;
       width: 276px;
       max-height: 280px;
@@ -531,6 +545,20 @@
       reposition: attach,
       setMountResolver(fn) {
         if (fn && !resolveMount) resolveMount = fn;
+      },
+      getMountInfo() {
+        const r = host.isConnected ? host.getBoundingClientRect() : null;
+        return {
+          connected: host.isConnected,
+          visible: Dom.isVisible(host),
+          mode: host.dataset.wfMode || null,
+          parentTag: host.parentElement?.tagName.toLowerCase() || null,
+          parentCls: typeof host.parentElement?.className === 'string'
+            ? host.parentElement.className.trim().slice(0, 40) || null
+            : null,
+          rect: r ? `${Math.round(r.width)}x${Math.round(r.height)}@${Math.round(r.top)}..${Math.round(r.bottom)}` : null,
+          gapBtm: r ? Math.round(window.innerHeight - r.bottom) : null,
+        };
       },
       setPill(id, { label, state: pillState = 'ok', title = '', onClick, onLongPress, allowFixed = false } = {}) {
         if (!attach(allowFixed)) {
@@ -747,6 +775,7 @@
   const SEARCH_HOST_RE = /^(?:www\.)?google\.com$/;
   const SEARCH_SEND_BTN = 'button[data-xid="input-plate-send-button"]';
   const AI_MODE_HEADING_RE = /^AI Mode reply(?:\s+for)?\s*/i;
+  const YOU_SENT_HEADING_RE = /^You sent:/i;
 
   function isSearchAiUrl() {
     if (location.pathname.startsWith('/aimode')) return true;
@@ -785,7 +814,7 @@
       if (!(h instanceof HTMLElement)) continue;
       if (h.closest('[data-container-id="rhs-col"]')) continue;
       const raw = (h.textContent || '').trim();
-      if (!raw || AI_MODE_HEADING_RE.test(raw)) continue;
+      if (!raw || AI_MODE_HEADING_RE.test(raw) || YOU_SENT_HEADING_RE.test(raw)) continue;
       if (!Dom.isVisible(h)) continue;
       const text = Dom.cleanText(raw, LAYOUT.MAX_SECTION_CHARS);
       if (!text || seen.has(text)) continue;
@@ -827,7 +856,7 @@
     },
     getRailRect() {
       return {
-        top: LAYOUT.RAIL_TOP_PX,
+        top: LAYOUT.RAIL_TOP_SEARCH_PX,
         bottom: LAYOUT.RAIL_BOTTOM_PX,
         right: LAYOUT.RAIL_RIGHT_GAP_PX,
       };
@@ -954,6 +983,10 @@
 
     track.append(line, handle, dots);
 
+    const counter = document.createElement('div');
+    counter.className = 'rail-count';
+    counter.textContent = '';
+
     const botBtn = document.createElement('button');
     botBtn.type = 'button';
     botBtn.className = 'cap-btn';
@@ -1020,11 +1053,11 @@
       scrollToOffset(ratio * maxScroll, 'smooth');
     });
 
-    rail.append(topBtn, track, botBtn, popover);
+    rail.append(topBtn, track, counter, botBtn, popover);
     shadow.append(css, rail);
     document.body.appendChild(host);
 
-    railEls = { host, rail, track, handle, dots, popover };
+    railEls = { host, rail, track, handle, dots, counter, popover };
     return railEls;
   }
 
@@ -1066,7 +1099,7 @@
       head.className = 'pop-head';
       const idxSpan = document.createElement('span');
       idxSpan.className = 'pop-idx';
-      idxSpan.textContent = `#${index + 1}`;
+      idxSpan.textContent = `#${index + 1}/${state.turns.length}`;
       const titleSpan = document.createElement('span');
       titleSpan.className = 'pop-title';
       titleSpan.textContent = turn.preview;
@@ -1153,6 +1186,15 @@
     railEls.dots.replaceChildren(frag);
   }
 
+  function formatPillLabel() {
+    if (!state.enabled) return COPY.OFF_LABEL;
+    if (state.turns.length >= LAYOUT.MIN_TURNS) {
+      const idx = Math.min(state.activeIndex, state.turns.length - 1);
+      return `nav:${idx + 1}/${state.turns.length}`;
+    }
+    return COPY.ON_LABEL;
+  }
+
   function updateScrollUI() {
     if (!railEls || !state.turns.length) return;
     const m = getScrollMetrics(scroller);
@@ -1187,9 +1229,22 @@
         delete child.dataset.active;
       }
     }
+
+    const counterLabel = `${active + 1}/${state.turns.length}`;
+    if (railEls.counter && railEls.counter.textContent !== counterLabel) {
+      railEls.counter.textContent = counterLabel;
+    }
+    if (state.enabled && window[META.STATUS_BAR_KEY]) {
+      window[META.STATUS_BAR_KEY].setPill(META.PILL_ID, {
+        label: `nav:${counterLabel}`,
+        state: 'ok',
+        title: COPY.ON_TITLE,
+      });
+    }
   }
 
   function onScroll() {
+    if (state.hoveredIndex !== -1) hidePopoverNow();
     if (scrollRaf !== null) return;
     scrollRaf = requestAnimationFrame(() => {
       scrollRaf = null;
@@ -1253,7 +1308,7 @@
     adapter.ensurePageStyles();
     const bar = getOrCreateStatusBar(adapter.getStatusBarMount);
     bar.setPill(META.PILL_ID, {
-      label: state.enabled ? COPY.ON_LABEL : COPY.OFF_LABEL,
+      label: formatPillLabel(),
       state: state.enabled ? 'ok' : 'off',
       title: state.enabled ? COPY.ON_TITLE : COPY.OFF_TITLE,
       onClick: onPillToggle,
@@ -1276,13 +1331,12 @@
     const turns = nextScroller ? adapter.getTurns(nextScroller) : [];
     const hasEnoughTurns = turns.length >= LAYOUT.MIN_TURNS;
 
-    renderPill(hasEnoughTurns);
-
     if (!hasEnoughTurns || !state.enabled) {
       bindScrollTarget(null);
       state.turns = turns;
       state.metrics = [];
       removeRail();
+      renderPill(hasEnoughTurns);
       return;
     }
 
@@ -1291,6 +1345,7 @@
     const countChanged = turns.length !== state.turns.length || prevSig !== nextSig;
 
     state.turns = turns;
+    renderPill(hasEnoughTurns);
     bindScrollTarget(nextScroller);
     ensureRail();
     positionRail();
