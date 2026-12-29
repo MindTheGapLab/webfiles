@@ -8,6 +8,7 @@ Userstyles, userscripts, and static filter lists for mobile Safari (wBlock) and 
 | :--- | :--- | :--- | :--- |
 | [`styles/search-ai-lite.user.css`](./styles/search-ai-lite.user.css) | `0.1.2` | UserStyle | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/styles/search-ai-lite.user.css` |
 | [`scripts/ai-chat-enter-guard.user.js`](./scripts/ai-chat-enter-guard.user.js) | `0.3.0` | UserScript | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/ai-chat-enter-guard.user.js` |
+| [`scripts/search-ai-rhs-toggle.user.js`](./scripts/search-ai-rhs-toggle.user.js) | `0.1.0` | UserScript | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/search-ai-rhs-toggle.user.js` |
 | [`scripts/search-ai-studio-ux.user.js`](./scripts/search-ai-studio-ux.user.js) | `0.1.1` | UserScript | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/search-ai-studio-ux.user.js` |
 | [`scripts/raw-file-saver.user.js`](./scripts/raw-file-saver.user.js) | `0.1.1` | UserScript | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/raw-file-saver.user.js` |
 | `filters/.gitkeep` | — | Filter Dir | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/filters/.gitkeep` |
@@ -21,3 +22,8 @@ Userstyles, userscripts, and static filter lists for mobile Safari (wBlock) and 
   - **Gemini Notebook (`notebook.google.com/notebook/*`):** Guards the center chat omnibar (`textarea.query-box-input`) while leaving the Sources sidebar search box untouched, mounting the status pill over `omnibar .disclaimer`.
 - **How:** Single-file, zero-dependency userscript structured in 5 pillars (constants/styles, input classifier & DOM utilities, shared Shadow DOM status bar, site adapters, and guard/watchdog controller). Uses Trusted-Types-safe DOM construction (`createElement` / `textContent` only).
 - **Opt-in Debug HUD (CSP-safe):** Inert by default. Right-click or long-press (~600ms) the status pill to toggle a collapsible top-viewport Shadow DOM inspector showing environment/viewport metrics, route/composer/send-button state, a 6-level ancestor & sibling scrim chain, DOM input/button probes, and a rolling event log (keystrokes, focus, mount changes, anchor resizes), with **Sync**, **3s** delayed frozen capture, one-tap **Copy** (JSON), and **Off**.
+
+## Search AI Mode — RHS Toggle (`scripts/search-ai-rhs-toggle.user.js`)
+
+- **What & Why:** Hides Google Search AI Mode's `320px` right-hand sources rail (`[data-container-id="rhs-col"]`) by default using `display: none` (preserving the DOM intact for Wiz controllers and exporters) and lifts the `calc(100% - 320px)` width cap on the center reading lane so responses and tables reclaim the full column width.
+- **How:** Runs at `document-start` with pure attribute selectors (zero `:has()` overhead during streaming), persists state in `localStorage` (`wf:search-ai:hide-rhs`, default hidden), and registers a conditional `rhs:off` / `rhs:on` toggle pill alongside `enter:newline` in the shared `#wf-status-bar-host` Shadow DOM bar whenever an RHS rail is present.

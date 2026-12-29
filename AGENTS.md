@@ -57,3 +57,11 @@ Repository guidelines for AI coding agents and maintainers working on userstyles
 - **Working (`v0.3.0` Milestone):** Full desktop lineup covered under one unified `Cmd+Enter` (macOS) / `Ctrl+Enter` (non-macOS) send chord across Gemini, Google Search AI Mode, Gemini Notebook (userscript), plus Antigravity and AI Studio (native settings). All three userscript adapters verified across Crest (Violentmonkey) and Safari (wBlock).
 - **Deferred #1 — Logged-out Gemini splash pill (low priority):** Signed-out Gemini interstitial screens can still show the pill if `composerSeen` was previously latched.
 - **Deferred #2 — Mobile iOS edge cases:** Orion iOS Violentmonkey instability and Safari hydrated-thread pill collapse remain deprioritized while using native iOS apps on phone.
+
+## Companion Project: `scripts/search-ai-rhs-toggle.user.js` (v0.1.0)
+
+- **Objective:** Hide Google Search AI Mode's `320px` right-hand sources rail (`[data-container-id="rhs-col"]`) by default without deleting DOM nodes, expand the center response and header lanes from `calc(100% - 320px)` to `100%`, and expose a one-click `rhs:off` / `rhs:on` toggle pill in the shared `#wf-status-bar-host` Shadow DOM bar whenever an RHS rail exists.
+- **Implementation Notes:**
+  - Uses pure attribute selectors (`html[data-wf-hide-rhs="1"]` + `data-wf-rhs-wrap` / `data-wf-rhs-wide` stamped in a read-then-write pass on newly observed `[data-container-id="rhs-col"]` nodes) instead of deep `:has()` chains so streaming mutations stay fast on long chats.
+  - Shares `window.__wfStatusBar` cleanly with `ai-chat-enter-guard.user.js` regardless of script load order, with full standalone fallback if installed alone.
+  - Persists state in `localStorage` under `wf:search-ai:hide-rhs` (default `true` = hidden).
