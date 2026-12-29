@@ -25,22 +25,22 @@ Repository guidelines for AI coding agents and maintainers working on userstyles
 5. **Required Metadata Headers:** Every `.user.css` and `.user.js` file must declare `@author`, `@homepageURL`, `@updateURL`, and `@downloadURL`.
 6. **Trusted Types Safety on Google Properties:** Never use `innerHTML` or string-evaluated injection on `google.com` / `gemini.google.com`. Build all UI with `document.createElement`, `textContent`, and `append`.
 
-## Active Project: `scripts/ai-chat-enter-guard.user.js` (v0.2.8)
+## Active Project: `scripts/ai-chat-enter-guard.user.js` (v0.2.9)
 
 ### What, Why, Where, How
 
 - **Objective:** Standardized desktop-first chat Enter guard (`Enter` / `Shift+Enter` = newline, `Cmd+Enter` on macOS / `Ctrl+Enter` elsewhere = send, stray modified Enter chords blocked) with IME grace handling (`80ms`), popup/mention-menu awareness, streaming/busy feedback, and a clickable Shadow DOM status pill.
-- **Target Sequence (Desktop-First):** `Gemini` (solid) -> `Google Search AI Mode` (verified on desktop) -> `Antigravity (Agy)` (native `Cmd+Enter` setting) -> `AI Studio` (native `Cmd+Enter` setting) -> `Gemini Notebook` (`v0.2.8` probe-only bootstrap). Mobile iOS is deprioritized in favor of native iOS apps (`Enter` = send on phone vs. guarded on desktop physical keyboards).
+- **Target Sequence (Desktop-First):** `Gemini` (verified) -> `Google Search AI Mode` (verified) -> `Antigravity (Agy)` (native `Cmd+Enter`) -> `AI Studio` (native `Cmd+Enter`) -> `Gemini Notebook` (`v0.2.9` live, pending verification). Mobile iOS is deprioritized in favor of native iOS apps (`Enter` = send on phone vs. guarded on desktop physical keyboards).
 - **Architecture (5 Pillars in one file):**
   1. `META`, `IS_MAC`, `KEY`, `TIMING`, `LAYOUT`, `MOUNT_MODE`, `HOST_STYLE`, `COPY`, `STATUS_BAR_CSS`, `DEBUG_HUD_CSS`
   2. `InputClassifier`, `Storage`, `DomUtils` (including `inspectNode`, `inspectAncestors`, `summarizeButtons`, and `probeComposers`)
   3. `getOrCreateStatusBar` (shared `#wf-status-bar-host` Shadow DOM container; click toggles guard, right-click or ~600ms long-press toggles debug HUD)
-  4. Site adapters: `GeminiAdapter`, `SearchAiModeAdapter`, and `NotebookAdapter` (`probeOnly: true`)
+  4. Site adapters: `GeminiAdapter`, `SearchAiModeAdapter`, and `NotebookAdapter`
   5. Guard, 6s missing-composer watchdog, and opt-in top-viewport `DebugHUD` (`#wf-enter-guard-debug-host`, toggled via pill right-click/long-press only — no URL hash triggers; persists in `localStorage` under `wf:enter-guard:debug`; includes `Sync`, `3s` delayed frozen capture, `Copy` JSON, `Off`, and debug-only `ResizeObserver` + focus/mount/keydown traces)
 - **Mount Strategy & Lessons Learned:**
   - **Gemini:** `personal-curation-document-editor-input` (`FLOW`) -> `hallucination-disclaimer` (`OVERLAY`, hiding `.capabilities-disclaimer` via `visibility: hidden` so slot height stays intact) -> `input-container` / `.input-glow-anchor` / `input-area-v2` (`FLOW`).
   - **Google Search AI Mode:** `BELOW_OVERLAY` (`position: absolute; left: 0; right: 0; top: 100%; margin-top: 1px; height: 32px`) anchored on `plate` (`div.AgWCw` inside `div[data-xid="aim-mars-input-plate"]`). `plate` carries `position: relative`, `overflow: visible`, and `margin-bottom: 34px` inside a `142px` bottom-docked container (`gapBtm: 34`), so hanging out-of-flow below `plate` lands cleanly inside the existing `34px` margin with zero added flow height and no transcript bleed-through. Do **not** append an in-flow bar into `plate.parentElement`.
-  - **Gemini Notebook:** `v0.2.8` runs `NotebookAdapter` with `probeOnly: true` and `MOUNT_MODE.FIXED` on `document.body` (`enter:probe`, amber dot) to collect DOM geometry safely without touching `Enter` in the Sources search box or composer.
+  - **Gemini Notebook:** `OVERLAY` mounted on `omnibar .disclaimer` (`div.disclaimer.mat-body-small`, `41px` tall, `gapBtm: 0`), hiding its direct text node via `visibility: hidden; pointer-events: none` while `#wf-status-bar-host` re-enables `visibility: visible`. Editor is strictly scoped to `omnibar textarea.query-box-input` so the Sources sidebar search box (`textarea#mat-input-0` in `.mat-mdc-form-field-infix`) stays completely untouched. Send button targets `.bottom-right-container` (`type="submit"` or `arrow_upward`/`send` `mat-icon`), with defensive `stop`/`stop_circle` streaming checks.
   - **Send-Chord Sync:** Switched from `Ctrl+Enter` to `Cmd+Enter` on macOS in `v0.2.8` to match native settings in Antigravity (`General -> Input Box -> Send message`) and AI Studio (`General -> Input -> Submit prompt with`). Non-macOS keeps `Ctrl+Enter`.
   - **Avoid `isVisible()` / rect checks in `getStatusBarMount()`:** In `v0.2.4`, gating mount targets on `getBoundingClientRect()` caused Angular custom elements (`hallucination-disclaimer`, `input-container`) to fail mount resolution and hide the pill completely. Always use `DomUtils.isLayoutBox()` for mount selection and rely on the Debug HUD diagnostics to inspect collapsed containers.
   - **Do not add `@inject-into auto`:** Tested in `v0.2.3` for Orion Violentmonkey on Google Search; it was a no-op (global default is already `auto`) and was reverted in `v0.2.4`.
@@ -49,6 +49,6 @@ Repository guidelines for AI coding agents and maintainers working on userstyles
 ### Current Status & Open Follow-Ups (Handoff)
 
 - **Working:** Keyboard guard (`Enter` = newline, `Cmd+Enter` on macOS / `Ctrl+Enter` elsewhere = send) is verified on desktop Gemini and Search AI Mode across Crest (Violentmonkey) and Safari (wBlock). Antigravity and AI Studio use their native `Cmd+Enter` settings.
-- **Open #1 — Gemini Notebook DOM dump (`v0.2.8` probe):** On `notebook.google.com/notebook/*`, click `enter:probe` to open the Debug HUD, tap **Copy**, and share the JSON snapshot to wire up the real `NotebookAdapter` (selectors, stop/send detection, disclaimer `OVERLAY` mount, and Sources-search exclusion).
+- **Open #1 — Verify Gemini Notebook `v0.2.9`:** Pull `0.2.9` on `notebook.google.com/notebook/*` and verify: (a) pill renders centered over `omnibar .disclaimer` with the disclaimer text hidden, (b) `Enter` inserts newlines and `Cmd+Enter` submits, (c) `Enter` inside the Sources sidebar search box stays native, and (d) `Cmd+Enter` during streaming (if Notebook swaps Submit for a Stop button) behaves safely.
 - **Open #2 — Logged-out Gemini splash pill (low priority, deferred):** Signed-out Gemini interstitial screens can still show the pill if `composerSeen` was previously latched; defer until desktop adapters are settled.
 - **Open #3 — Mobile iOS edge cases (deprioritized):** Orion iOS Violentmonkey instability and Safari hydrated-thread pill collapse are deferred while focusing on desktop browsers (`Gemini -> Search AI Mode -> Agy [native] -> AI Studio [native] -> Gemini Notebook`).

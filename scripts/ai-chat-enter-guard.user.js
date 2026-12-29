@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         AI Chat Enter Guard
 // @namespace    MindTheGapLab.webfiles
-// @version      0.2.8
-// @description  Makes Enter/Shift+Enter insert a newline, Cmd+Enter (macOS) / Ctrl+Enter send, and blocks stray modified Enter chords on Gemini and Google Search AI Mode (plus probe-only bootstrap for Gemini Notebook).
+// @version      0.2.9
+// @description  Makes Enter/Shift+Enter insert a newline, Cmd+Enter (macOS) / Ctrl+Enter send, and blocks stray modified Enter chords on Gemini, Google Search AI Mode, and Gemini Notebook.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
 // @match        https://www.google.com/aimode*
@@ -27,7 +27,7 @@
   // Pillar 1: Constants, Enums, Copy & Styles (future src/core/ + src/ui/*.css)
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.2.8',
+    VERSION: '0.2.9',
     GUARD_KEY: '__wfEnterGuard',
     STATUS_BAR_KEY: '__wfStatusBar',
     PILL_ID: 'enter-guard',
@@ -1054,112 +1054,143 @@
   });
 
   // =========================================================================
-  // Pillar 4C: Site Adapter — Gemini Notebook (probe-only bootstrap)
+  // Pillar 4C: Site Adapter — Gemini Notebook (future src/adapters/notebook.js)
   // =========================================================================
+  const NOTEBOOK_SEL = Object.freeze({
+    omnibar: 'omnibar',
+    omnibarContainer: 'omnibar .omnibar-container',
+    queryBox: 'omnibar .query-box, .query-box',
+    editor: 'omnibar textarea.query-box-input, .query-box-input-wrapper textarea.query-box-input',
+    bottomRight: '.bottom-right-container',
+    disclaimer: 'omnibar .disclaimer',
+    overlayPopup: '.cdk-overlay-container [role="menu"], .cdk-overlay-container [role="listbox"], .cdk-overlay-container [role="option"]',
+  });
+
   const NOTEBOOK_HOST_RE = /^notebook\.google\.com$/;
-
-  function findNotebookComposerGuess() {
-    const all = [...document.querySelectorAll('textarea, [contenteditable="true"]')];
-    const visible = all.filter((el) => el instanceof HTMLElement && DomUtils.isVisible(el));
-    const pool = visible.length ? visible : all;
-    const byHint = pool.find((el) => {
-      const hint = [
-        el.getAttribute('placeholder'),
-        el.getAttribute('data-placeholder'),
-        el.getAttribute('aria-label'),
-      ].filter(Boolean).join(' ');
-      return /ask a question|create something/i.test(hint);
-    });
-    if (byHint) return byHint;
-    return pool.reduce((best, el) => {
-      if (!best) return el;
-      return el.getBoundingClientRect().top > best.getBoundingClientRect().top ? el : best;
-    }, null);
-  }
-
-  function findNotebookBoxGuess(editor) {
-    if (!(editor instanceof HTMLElement)) return null;
-    const form = editor.closest('form');
-    if (form instanceof HTMLElement && form.getBoundingClientRect().height < 260) return form;
-    let cur = editor;
-    for (let i = 0; i < 4 && cur.parentElement instanceof HTMLElement; i += 1) {
-      const parent = cur.parentElement;
-      const r = parent.getBoundingClientRect();
-      if (parent.querySelector('button') && r.height > 0 && r.height < 260) return parent;
-      cur = parent;
+  const NOTEBOOK_ROUTE_RE = /^(?:\/u\/\d+)?\/notebook\/.+/;
+  const NOTEBOOK_PAGE_STYLE_ID = 'wf-notebook-hide-disclaimer';
+  const NOTEBOOK_PAGE_CSS = /* css */ `
+    ${NOTEBOOK_SEL.disclaimer} {
+      position: relative !important;
+      visibility: hidden !important;
+      pointer-events: none !important;
+      min-height: ${LAYOUT.BAR_HEIGHT_PX}px !important;
     }
-    return editor.parentElement;
+  `;
+
+  function isNotebookButtonDisabled(btn) {
+    return btn.disabled || btn.getAttribute('aria-disabled') === 'true';
   }
 
-  function findNotebookDisclaimerGuess() {
-    const nodes = [...document.querySelectorAll('div, p, span, footer, small')];
-    return nodes.find((el) => el.children.length === 0 && /make mistakes/i.test(el.textContent || '')) ||
-      nodes.find((el) => el.children.length <= 2 && (el.textContent || '').length < 160 && /make mistakes/i.test(el.textContent || '')) ||
-      null;
+  function getNotebookButtonIcon(btn) {
+    return btn.querySelector('mat-icon')?.textContent?.trim().toLowerCase() || '';
+  }
+
+  function isNotebookStopButton(btn) {
+    const icon = getNotebookButtonIcon(btn);
+    if (icon === 'stop' || icon === 'stop_circle') return true;
+    return /\bstop\b/i.test(btn.getAttribute('aria-label') || '');
   }
 
   const NotebookAdapter = Object.freeze({
     id: 'gemini-notebook',
-    probeOnly: true,
     matches() {
       return NOTEBOOK_HOST_RE.test(location.hostname);
     },
     isChatRoute() {
-      return location.pathname.startsWith('/notebook/');
+      return NOTEBOOK_ROUTE_RE.test(location.pathname);
     },
     expectsComposer() {
-      return false;
+      return this.isChatRoute();
     },
-    ensurePageStyles() {},
+    ensurePageStyles() {
+      DomUtils.injectStyleOnce(NOTEBOOK_PAGE_STYLE_ID, NOTEBOOK_PAGE_CSS);
+    },
     getStatusBarMount() {
-      return document.body ? { parent: document.body, mode: MOUNT_MODE.FIXED } : null;
+      const disclaimer = document.querySelector(NOTEBOOK_SEL.disclaimer);
+      if (DomUtils.isLayoutBox(disclaimer)) {
+        return { parent: disclaimer, mode: MOUNT_MODE.OVERLAY };
+      }
+      const omnibarContainer = document.querySelector(NOTEBOOK_SEL.omnibarContainer);
+      if (DomUtils.isLayoutBox(omnibarContainer)) {
+        return { parent: omnibarContainer, mode: MOUNT_MODE.FLOW };
+      }
+      const queryBox = document.querySelector(NOTEBOOK_SEL.queryBox);
+      if (DomUtils.isLayoutBox(queryBox)) {
+        return { parent: queryBox, mode: MOUNT_MODE.FLOW };
+      }
+      return null;
     },
     getPrimaryEditor() {
-      return findNotebookComposerGuess();
+      return document.querySelector(NOTEBOOK_SEL.editor);
     },
     debugAnchor() {
-      return findNotebookComposerGuess();
+      return document.querySelector(NOTEBOOK_SEL.disclaimer) ||
+        document.querySelector(NOTEBOOK_SEL.omnibarContainer) ||
+        document.querySelector(NOTEBOOK_SEL.queryBox);
     },
     debugCandidates() {
-      const ed = findNotebookComposerGuess();
-      const box = findNotebookBoxGuess(ed);
-      const disc = findNotebookDisclaimerGuess();
+      const editor = this.getPrimaryEditor();
+      const container = editor ? this.getComposerContainer(editor) : null;
       return [
-        DomUtils.inspectEl('editorGuess', ed),
-        DomUtils.inspectEl('boxGuess', box),
-        DomUtils.inspectEl('discGuess', disc),
-        DomUtils.inspectEl('discParent', disc?.parentElement || null),
+        DomUtils.inspectEl('disclaimer', document.querySelector(NOTEBOOK_SEL.disclaimer)),
+        DomUtils.inspectEl('omnibarContainer', document.querySelector(NOTEBOOK_SEL.omnibarContainer)),
+        DomUtils.inspectEl('queryBox', document.querySelector(NOTEBOOK_SEL.queryBox)),
+        DomUtils.inspectEl('form', container),
+        DomUtils.inspectEl('editor', editor),
       ];
     },
-    debugExtra() {
-      const disc = findNotebookDisclaimerGuess();
-      return {
-        discAncestors: disc ? DomUtils.inspectAncestors(disc, 2) : [],
-      };
-    },
     hasEditor() {
-      return Boolean(findNotebookComposerGuess());
+      return Boolean(this.getPrimaryEditor());
     },
-    findEditorFromEvent() {
+    findEditorFromEvent(e) {
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+      for (const node of path) {
+        if (!(node instanceof HTMLTextAreaElement)) continue;
+        if (node.matches(NOTEBOOK_SEL.editor)) return node;
+      }
       return null;
     },
     getComposerContainer(editor) {
-      return findNotebookBoxGuess(editor);
+      return editor.closest('form') ||
+        editor.closest(NOTEBOOK_SEL.queryBox) ||
+        editor.closest(NOTEBOOK_SEL.omnibar);
     },
     isPopupOpen() {
+      for (const node of document.querySelectorAll(NOTEBOOK_SEL.overlayPopup)) {
+        if (DomUtils.isVisible(node)) return true;
+      }
       return false;
     },
-    hasContent() {
-      return false;
+    hasContent(editor) {
+      return editor instanceof HTMLTextAreaElement && editor.value.trim().length > 0;
     },
-    findActiveStopButton() {
-      return null;
+    findActiveStopButton(container) {
+      if (!container) return null;
+      const scoped = container.querySelector(NOTEBOOK_SEL.bottomRight) || container;
+      const btn = [...scoped.querySelectorAll('button')].find(isNotebookStopButton) || null;
+      if (!(btn instanceof HTMLButtonElement)) return null;
+      return !isNotebookButtonDisabled(btn) && DomUtils.isVisible(btn) ? btn : null;
     },
-    inspectSendButton() {
-      return { status: SEND_STATUS.MISSING, button: null };
+    inspectSendButton(container) {
+      if (!container) return { status: SEND_STATUS.NO_CONTAINER, button: null };
+      const scoped = container.querySelector(NOTEBOOK_SEL.bottomRight) || container;
+      const buttons = [...scoped.querySelectorAll('button')];
+      const btn = buttons.find((b) => !isNotebookStopButton(b) && b.type === 'submit') ||
+        buttons.find((b) => {
+          if (isNotebookStopButton(b)) return false;
+          const icon = getNotebookButtonIcon(b);
+          return icon === 'arrow_upward' || icon === 'send';
+        }) ||
+        null;
+      if (!(btn instanceof HTMLButtonElement)) return { status: SEND_STATUS.MISSING, button: null };
+      if (isNotebookButtonDisabled(btn)) return { status: SEND_STATUS.DISABLED, button: btn };
+      if (!DomUtils.isVisible(btn)) return { status: SEND_STATUS.HIDDEN, button: btn };
+      return { status: SEND_STATUS.READY, button: btn };
     },
-    insertNewline() {
-      return false;
+    insertNewline(editor) {
+      if (!(editor instanceof HTMLTextAreaElement)) return false;
+      return DomUtils.insertTextareaNewline(editor);
     },
   });
 
