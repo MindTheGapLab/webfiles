@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         AI Chat Navigator
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.1
-// @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, and intra-turn section navigation for Gemini and Google Search AI Mode.
+// @version      0.1.2
+// @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, intra-turn section navigation, and full-history loading toggle for Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
 // @match        https://www.google.com/aimode*
@@ -26,13 +26,15 @@
   // Pillar 1: Constants, Layout & Shadow DOM Styles
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.1.1',
+    VERSION: '0.1.2',
     SCRIPT_KEY: '__wfChatNavigator',
     STATUS_BAR_KEY: '__wfStatusBar',
     STATUS_HOST_ID: 'wf-status-bar-host',
     RAIL_HOST_ID: 'wf-chat-nav-host',
     PILL_ID: 'chat-nav',
+    ALL_PILL_ID: 'chat-nav-all',
     STORAGE_KEY: 'wf:chat-nav:enabled',
+    ALL_STORAGE_KEY: 'wf:chat-nav:load-all',
   });
 
   if (window[META.SCRIPT_KEY]) return;
@@ -41,6 +43,9 @@
     OBSERVER_DEBOUNCE_MS: 280,
     POPOVER_HIDE_MS: 160,
     LONG_PRESS_MS: 600,
+    LOAD_ALL_STEP_MS: 650,
+    LOAD_ALL_SETTLE_MS: 1800,
+    LOAD_ALL_MAX_STEPS: 40,
   });
 
   const LAYOUT = Object.freeze({
@@ -132,6 +137,12 @@
     ON_TITLE: 'Chat navigator rail visible — click to hide',
     OFF_LABEL: 'nav:off',
     OFF_TITLE: 'Chat navigator rail hidden — click to show',
+    ALL_OFF_LABEL: 'all:off',
+    ALL_OFF_TITLE: 'Showing recent turns — click to load and display full conversation',
+    ALL_BUSY_LABEL: 'all:loading...',
+    ALL_BUSY_TITLE: 'Loading earlier turns — click to cancel and return to recent turns',
+    ALL_ON_LABEL: 'all:on',
+    ALL_ON_TITLE: 'Full conversation loaded — click to return to recent turns',
     TOP_TITLE: 'Jump to top',
     BOTTOM_TITLE: 'Jump to bottom',
   });
@@ -717,6 +728,7 @@
   const GeminiAdapter = Object.freeze({
     id: 'gemini',
     scrollTopMargin: LAYOUT.SCROLL_TOP_MARGIN_GEMINI,
+    supportsHistoryHydration: true,
     matches() {
       return location.hostname === 'gemini.google.com';
     },
@@ -828,6 +840,7 @@
   const SearchAiModeAdapter = Object.freeze({
     id: 'search-ai-mode',
     scrollTopMargin: LAYOUT.SCROLL_TOP_MARGIN_SEARCH,
+    supportsHistoryHydration: false,
     matches() {
       return SEARCH_HOST_RE.test(location.hostname) &&
         (location.pathname === '/search' || location.pathname.startsWith('/aimode'));
@@ -872,6 +885,8 @@
 
   const state = {
     enabled: Storage.readBool(META.STORAGE_KEY, true),
+    loadAll: Storage.readBool(META.ALL_STORAGE_KEY, false),
+    hydrating: false,
     turns: [],
     metrics: [],
     scrollHeight: 1,
@@ -889,6 +904,78 @@
   let scrollRaf = null;
   let popoverHideTimer = null;
   let railEls = null;
+  let hydrateTimer = null;
+  let hydrateSteps = 0;
+  let lastHydrateCount = -1;
+  let lastHydrateHeight = -1;
+  let hydrateIdleMs = 0;
+  let savedScrollTop = null;
+
+  function stopHydration(resetFlag = false) {
+    if (hydrateTimer !== null) {
+      clearTimeout(hydrateTimer);
+      hydrateTimer = null;
+    }
+    hydrateSteps = 0;
+    lastHydrateCount = -1;
+    lastHydrateHeight = -1;
+    hydrateIdleMs = 0;
+    if (resetFlag) state.hydrating = false;
+  }
+
+  function scheduleHydrationStep() {
+    if (!state.hydrating || !adapter.supportsHistoryHydration) {
+      stopHydration(true);
+      return;
+    }
+    if (!(scroller instanceof HTMLElement) || !scroller.isConnected) {
+      stopHydration(true);
+      renderAllPill(false);
+      return;
+    }
+
+    const turnCount = adapter.getTurns(scroller).length;
+    const height = scroller.scrollHeight;
+    if (turnCount === lastHydrateCount && height === lastHydrateHeight) {
+      hydrateIdleMs += TIMING.LOAD_ALL_STEP_MS;
+    } else {
+      lastHydrateCount = turnCount;
+      lastHydrateHeight = height;
+      hydrateIdleMs = 0;
+    }
+
+    hydrateSteps += 1;
+    if (hydrateIdleMs >= TIMING.LOAD_ALL_SETTLE_MS || hydrateSteps >= TIMING.LOAD_ALL_MAX_STEPS) {
+      stopHydration(true);
+      if (savedScrollTop !== null) {
+        const targetTop = Math.min(savedScrollTop, Math.max(0, scroller.scrollHeight - scroller.clientHeight));
+        savedScrollTop = null;
+        scroller.scrollTo({ top: targetTop, behavior: 'instant' });
+      }
+      sync();
+      return;
+    }
+
+    // Trigger lazy history hydration by stepping toward the top in chunks.
+    scroller.scrollTo({ top: 0, behavior: 'instant' });
+    sync();
+    hydrateTimer = setTimeout(scheduleHydrationStep, TIMING.LOAD_ALL_STEP_MS);
+  }
+
+  function startHydration() {
+    if (!adapter.supportsHistoryHydration) return;
+    const currentScroller = adapter.getScroller();
+    if (!(currentScroller instanceof HTMLElement) || !currentScroller.isConnected) return;
+    stopHydration(false);
+    savedScrollTop = currentScroller.scrollTop;
+    state.hydrating = true;
+    lastHydrateCount = adapter.getTurns(currentScroller).length;
+    lastHydrateHeight = currentScroller.scrollHeight;
+    hydrateIdleMs = 0;
+    renderAllPill(true);
+    currentScroller.scrollTo({ top: 0, behavior: 'instant' });
+    hydrateTimer = setTimeout(scheduleHydrationStep, TIMING.LOAD_ALL_STEP_MS);
+  }
 
   function getScrollMetrics(target) {
     if (target === window) {
@@ -1186,15 +1273,6 @@
     railEls.dots.replaceChildren(frag);
   }
 
-  function formatPillLabel() {
-    if (!state.enabled) return COPY.OFF_LABEL;
-    if (state.turns.length >= LAYOUT.MIN_TURNS) {
-      const idx = Math.min(state.activeIndex, state.turns.length - 1);
-      return `nav:${idx + 1}/${state.turns.length}`;
-    }
-    return COPY.ON_LABEL;
-  }
-
   function updateScrollUI() {
     if (!railEls || !state.turns.length) return;
     const m = getScrollMetrics(scroller);
@@ -1233,13 +1311,6 @@
     const counterLabel = `${active + 1}/${state.turns.length}`;
     if (railEls.counter && railEls.counter.textContent !== counterLabel) {
       railEls.counter.textContent = counterLabel;
-    }
-    if (state.enabled && window[META.STATUS_BAR_KEY]) {
-      window[META.STATUS_BAR_KEY].setPill(META.PILL_ID, {
-        label: `nav:${counterLabel}`,
-        state: 'ok',
-        title: COPY.ON_TITLE,
-      });
     }
   }
 
@@ -1299,25 +1370,67 @@
     sync();
   }
 
+  function onAllPillToggle() {
+    if (state.hydrating) {
+      stopHydration(true);
+      state.loadAll = false;
+      Storage.writeBool(META.ALL_STORAGE_KEY, false);
+      renderAllPill(true);
+      return;
+    }
+    state.loadAll = !state.loadAll;
+    Storage.writeBool(META.ALL_STORAGE_KEY, state.loadAll);
+    if (state.loadAll) {
+      startHydration();
+    } else {
+      stopHydration(true);
+      renderAllPill(true);
+    }
+  }
+
+  function renderAllPill(hasEnoughTurns) {
+    if (!document.body || !adapter.isChatRoute() || !hasEnoughTurns || !adapter.supportsHistoryHydration) {
+      window[META.STATUS_BAR_KEY]?.removePill(META.ALL_PILL_ID);
+      return;
+    }
+    const bar = getOrCreateStatusBar(adapter.getStatusBarMount);
+    const pillState = state.hydrating ? 'busy' : (state.loadAll ? 'ok' : 'off');
+    const label = state.hydrating
+      ? COPY.ALL_BUSY_LABEL
+      : (state.loadAll ? COPY.ALL_ON_LABEL : COPY.ALL_OFF_LABEL);
+    const title = state.hydrating
+      ? COPY.ALL_BUSY_TITLE
+      : (state.loadAll ? COPY.ALL_ON_TITLE : COPY.ALL_OFF_TITLE);
+    bar.setPill(META.ALL_PILL_ID, {
+      label,
+      state: pillState,
+      title,
+      onClick: onAllPillToggle,
+    });
+  }
+
   function renderPill(hasEnoughTurns) {
     if (!document.body) return;
     if (!adapter.isChatRoute() || !hasEnoughTurns) {
       window[META.STATUS_BAR_KEY]?.removePill(META.PILL_ID);
+      window[META.STATUS_BAR_KEY]?.removePill(META.ALL_PILL_ID);
       return;
     }
     adapter.ensurePageStyles();
     const bar = getOrCreateStatusBar(adapter.getStatusBarMount);
     bar.setPill(META.PILL_ID, {
-      label: formatPillLabel(),
+      label: state.enabled ? COPY.ON_LABEL : COPY.OFF_LABEL,
       state: state.enabled ? 'ok' : 'off',
       title: state.enabled ? COPY.ON_TITLE : COPY.OFF_TITLE,
       onClick: onPillToggle,
     });
+    renderAllPill(hasEnoughTurns);
   }
 
   function sync() {
     if (!document.body) return;
     if (!adapter.isChatRoute()) {
+      stopHydration(true);
       bindScrollTarget(null);
       state.turns = [];
       state.metrics = [];
@@ -1331,12 +1444,13 @@
     const turns = nextScroller ? adapter.getTurns(nextScroller) : [];
     const hasEnoughTurns = turns.length >= LAYOUT.MIN_TURNS;
 
+    renderPill(hasEnoughTurns);
+
     if (!hasEnoughTurns || !state.enabled) {
       bindScrollTarget(null);
       state.turns = turns;
       state.metrics = [];
       removeRail();
-      renderPill(hasEnoughTurns);
       return;
     }
 
@@ -1345,7 +1459,6 @@
     const countChanged = turns.length !== state.turns.length || prevSig !== nextSig;
 
     state.turns = turns;
-    renderPill(hasEnoughTurns);
     bindScrollTarget(nextScroller);
     ensureRail();
     positionRail();
