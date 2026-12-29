@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI Chat Enter Guard
 // @namespace    MindTheGapLab.webfiles
-// @version      0.2.6
+// @version      0.2.7
 // @description  Makes Enter/Shift+Enter insert a newline, Ctrl+Enter send, and blocks stray modified Enter chords on Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
@@ -26,7 +26,7 @@
   // Pillar 1: Constants, Enums, Copy & Styles (future src/core/ + src/ui/*.css)
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.2.6',
+    VERSION: '0.2.7',
     GUARD_KEY: '__wfEnterGuard',
     STATUS_BAR_KEY: '__wfStatusBar',
     PILL_ID: 'enter-guard',
@@ -77,7 +77,7 @@
 
   const MOUNT_MODE = Object.freeze({
     OVERLAY: 'overlay',
-    BOTTOM_OVERLAY: 'bottom-overlay',
+    BELOW_OVERLAY: 'below-overlay',
     FLOW: 'flow',
     FIXED: 'fixed',
   });
@@ -93,11 +93,12 @@
       'pointer-events:none',
       'visibility:visible',
     ].join(';'),
-    [MOUNT_MODE.BOTTOM_OVERLAY]: [
+    [MOUNT_MODE.BELOW_OVERLAY]: [
       'position:absolute',
       'left:0',
       'right:0',
-      `bottom:calc(${LAYOUT.FALLBACK_BOTTOM_PX}px + env(safe-area-inset-bottom, 0px))`,
+      'top:100%',
+      'margin-top:1px',
       `height:${LAYOUT.BAR_HEIGHT_PX}px`,
       `z-index:${LAYOUT.EMBEDDED_Z_INDEX}`,
       'display:flex',
@@ -964,7 +965,7 @@
     getStatusBarMount() {
       const plate = findSearchAiPlate();
       if (DomUtils.isLayoutBox(plate)) {
-        return { parent: plate, mode: MOUNT_MODE.BOTTOM_OVERLAY };
+        return { parent: plate, mode: MOUNT_MODE.BELOW_OVERLAY };
       }
       return null;
     },
