@@ -1,13 +1,14 @@
 // ==UserScript==
 // @name         AI Chat Enter Guard
 // @namespace    MindTheGapLab.webfiles
-// @version      0.2.7
-// @description  Makes Enter/Shift+Enter insert a newline, Ctrl+Enter send, and blocks stray modified Enter chords on Gemini and Google Search AI Mode.
+// @version      0.2.8
+// @description  Makes Enter/Shift+Enter insert a newline, Cmd+Enter (macOS) / Ctrl+Enter send, and blocks stray modified Enter chords on Gemini and Google Search AI Mode (plus probe-only bootstrap for Gemini Notebook).
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
 // @match        https://www.google.com/aimode*
 // @match        https://google.com/search*
 // @match        https://google.com/aimode*
+// @match        https://notebook.google.com/*
 // @grant        none
 // @noframes
 // @run-at       document-start
@@ -26,7 +27,7 @@
   // Pillar 1: Constants, Enums, Copy & Styles (future src/core/ + src/ui/*.css)
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.2.7',
+    VERSION: '0.2.8',
     GUARD_KEY: '__wfEnterGuard',
     STATUS_BAR_KEY: '__wfStatusBar',
     PILL_ID: 'enter-guard',
@@ -39,6 +40,12 @@
     DEBUG_ANCESTOR_DEPTH: 5,
     DEBUG_SIBLING_LIMIT: 6,
   });
+
+  const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(
+    navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || ''
+  );
+
+  const SEND_CHORD_LABEL = IS_MAC ? 'Cmd+Enter' : 'Ctrl+Enter';
 
   const KEY = Object.freeze({
     ENTER: 'Enter',
@@ -170,11 +177,13 @@
 
   const COPY = Object.freeze({
     ARMED_LABEL: 'enter:newline',
-    ARMED_TITLE: 'Enter / Shift+Enter: newline | Ctrl+Enter: send | Right-click or long-press: debug HUD (click to pause)',
+    ARMED_TITLE: `Enter / Shift+Enter: newline | ${SEND_CHORD_LABEL}: send | Right-click or long-press: debug HUD (click to pause)`,
     PAUSED_LABEL: 'enter:native',
     PAUSED_TITLE: 'Enter Guard paused — Enter uses native submit | Right-click or long-press: debug HUD (click to re-enable)',
     INIT_LABEL: 'enter:init',
     INIT_TITLE: 'Enter Guard waiting for composer | Right-click or long-press: debug HUD (click to pause)',
+    PROBE_LABEL: 'enter:probe',
+    PROBE_TITLE: 'Probe-only adapter — Enter stays native | Click, right-click, or long-press: debug HUD',
     STREAMING_LABEL: 'streaming...',
     SEND_BUSY_LABEL: 'send busy...',
     WARN_PREFIX: 'WARN:',
@@ -337,7 +346,9 @@
       return e.key === KEY.PROCESS || e.key === KEY.UNIDENTIFIED || e.keyCode === KEYCODE.IME_PROCESS;
     },
     isSendCombo(e) {
-      return e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
+      return IS_MAC
+        ? e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey
+        : e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey;
     },
     isPlainEnter(e) {
       return !e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey;
@@ -491,33 +502,46 @@
       }
       return chain;
     },
+    summarizeButtons(scopeRoot, limit = 16) {
+      if (!(scopeRoot instanceof HTMLElement)) return [];
+      return [...scopeRoot.querySelectorAll('button')].slice(0, limit).map((b) => {
+        const r = b.getBoundingClientRect();
+        const iconEl = b.querySelector('mat-icon, [aria-hidden="true"]');
+        const icon = iconEl?.textContent?.trim().slice(0, 24) || undefined;
+        const text = (b.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 24) || undefined;
+        return {
+          xid: b.getAttribute('data-xid') || b.getAttribute('data-test-id') || undefined,
+          cls: this.shortCls(b, 32) || undefined,
+          type: b.getAttribute('type') || undefined,
+          aria: b.getAttribute('aria-label')?.slice(0, 40) || undefined,
+          icon,
+          text,
+          dis: b.disabled || b.getAttribute('aria-disabled') === 'true' || undefined,
+          vis: this.isVisible(b),
+          rect: this.formatRect(r),
+        };
+      });
+    },
     probeComposers(scopeRoot) {
       const summarizeInput = (el) => {
         const r = el.getBoundingClientRect();
         return {
           tag: el.tagName.toLowerCase(),
+          id: el.id || undefined,
           cls: this.shortCls(el, 32) || undefined,
           role: el.getAttribute('role') || undefined,
           aria: el.getAttribute('aria-label')?.slice(0, 40) || undefined,
           ph: el.getAttribute('placeholder')?.slice(0, 40) || undefined,
+          dph: el.getAttribute('data-placeholder')?.slice(0, 40) || undefined,
+          parentTag: el.parentElement?.tagName.toLowerCase() || undefined,
+          parentCls: this.shortCls(el.parentElement, 32) || undefined,
           vis: this.isVisible(el),
           rect: this.formatRect(r),
         };
       };
-      const textareas = [...document.querySelectorAll('textarea')].slice(0, 6).map(summarizeInput);
-      const editables = [...document.querySelectorAll('[contenteditable="true"]')].slice(0, 6).map(summarizeInput);
-      const scopedButtons = scopeRoot instanceof HTMLElement
-        ? [...scopeRoot.querySelectorAll('button')].slice(0, 12).map((b) => {
-            const r = b.getBoundingClientRect();
-            return {
-              xid: b.getAttribute('data-xid') || b.getAttribute('data-test-id') || undefined,
-              aria: b.getAttribute('aria-label')?.slice(0, 40) || undefined,
-              dis: b.disabled || b.getAttribute('aria-disabled') === 'true' || undefined,
-              vis: this.isVisible(b),
-              rect: this.formatRect(r),
-            };
-          })
-        : [];
+      const textareas = [...document.querySelectorAll('textarea')].slice(0, 8).map(summarizeInput);
+      const editables = [...document.querySelectorAll('[contenteditable="true"]')].slice(0, 8).map(summarizeInput);
+      const scopedButtons = this.summarizeButtons(scopeRoot, 16);
       return { textareas, editables, scopedButtons };
     },
     insertTextareaNewline(editor) {
@@ -1030,9 +1054,119 @@
   });
 
   // =========================================================================
+  // Pillar 4C: Site Adapter — Gemini Notebook (probe-only bootstrap)
+  // =========================================================================
+  const NOTEBOOK_HOST_RE = /^notebook\.google\.com$/;
+
+  function findNotebookComposerGuess() {
+    const all = [...document.querySelectorAll('textarea, [contenteditable="true"]')];
+    const visible = all.filter((el) => el instanceof HTMLElement && DomUtils.isVisible(el));
+    const pool = visible.length ? visible : all;
+    const byHint = pool.find((el) => {
+      const hint = [
+        el.getAttribute('placeholder'),
+        el.getAttribute('data-placeholder'),
+        el.getAttribute('aria-label'),
+      ].filter(Boolean).join(' ');
+      return /ask a question|create something/i.test(hint);
+    });
+    if (byHint) return byHint;
+    return pool.reduce((best, el) => {
+      if (!best) return el;
+      return el.getBoundingClientRect().top > best.getBoundingClientRect().top ? el : best;
+    }, null);
+  }
+
+  function findNotebookBoxGuess(editor) {
+    if (!(editor instanceof HTMLElement)) return null;
+    const form = editor.closest('form');
+    if (form instanceof HTMLElement && form.getBoundingClientRect().height < 260) return form;
+    let cur = editor;
+    for (let i = 0; i < 4 && cur.parentElement instanceof HTMLElement; i += 1) {
+      const parent = cur.parentElement;
+      const r = parent.getBoundingClientRect();
+      if (parent.querySelector('button') && r.height > 0 && r.height < 260) return parent;
+      cur = parent;
+    }
+    return editor.parentElement;
+  }
+
+  function findNotebookDisclaimerGuess() {
+    const nodes = [...document.querySelectorAll('div, p, span, footer, small')];
+    return nodes.find((el) => el.children.length === 0 && /make mistakes/i.test(el.textContent || '')) ||
+      nodes.find((el) => el.children.length <= 2 && (el.textContent || '').length < 160 && /make mistakes/i.test(el.textContent || '')) ||
+      null;
+  }
+
+  const NotebookAdapter = Object.freeze({
+    id: 'gemini-notebook',
+    probeOnly: true,
+    matches() {
+      return NOTEBOOK_HOST_RE.test(location.hostname);
+    },
+    isChatRoute() {
+      return location.pathname.startsWith('/notebook/');
+    },
+    expectsComposer() {
+      return false;
+    },
+    ensurePageStyles() {},
+    getStatusBarMount() {
+      return document.body ? { parent: document.body, mode: MOUNT_MODE.FIXED } : null;
+    },
+    getPrimaryEditor() {
+      return findNotebookComposerGuess();
+    },
+    debugAnchor() {
+      return findNotebookComposerGuess();
+    },
+    debugCandidates() {
+      const ed = findNotebookComposerGuess();
+      const box = findNotebookBoxGuess(ed);
+      const disc = findNotebookDisclaimerGuess();
+      return [
+        DomUtils.inspectEl('editorGuess', ed),
+        DomUtils.inspectEl('boxGuess', box),
+        DomUtils.inspectEl('discGuess', disc),
+        DomUtils.inspectEl('discParent', disc?.parentElement || null),
+      ];
+    },
+    debugExtra() {
+      const disc = findNotebookDisclaimerGuess();
+      return {
+        discAncestors: disc ? DomUtils.inspectAncestors(disc, 2) : [],
+      };
+    },
+    hasEditor() {
+      return Boolean(findNotebookComposerGuess());
+    },
+    findEditorFromEvent() {
+      return null;
+    },
+    getComposerContainer(editor) {
+      return findNotebookBoxGuess(editor);
+    },
+    isPopupOpen() {
+      return false;
+    },
+    hasContent() {
+      return false;
+    },
+    findActiveStopButton() {
+      return null;
+    },
+    inspectSendButton() {
+      return { status: SEND_STATUS.MISSING, button: null };
+    },
+    insertNewline() {
+      return false;
+    },
+  });
+
+  // =========================================================================
   // Pillar 5: Guard, Watchdog & Opt-in Debug HUD (future src/core/guard.js)
   // =========================================================================
-  const ADAPTERS = [GeminiAdapter, SearchAiModeAdapter];
+  const ADAPTERS = [GeminiAdapter, SearchAiModeAdapter, NotebookAdapter];
   const adapter = ADAPTERS.find((a) => a.matches());
   if (!adapter) return;
 
@@ -1131,8 +1265,10 @@
       v: META.VERSION,
       capture: captureReason,
       adapter: adapter.id,
+      probeOnly: Boolean(adapter.probeOnly) || undefined,
       url: `${location.origin}${location.pathname}${location.search}`,
       env: {
+        isMac: IS_MAC,
         vp: `${window.innerWidth}x${window.innerHeight}`,
         vvp: vv
           ? `${Math.round(vv.width)}x${Math.round(vv.height)}@y${Math.round(vv.offsetTop)}@${Number(vv.scale.toFixed(2))}x`
@@ -1169,6 +1305,7 @@
       candidates: adapter.debugCandidates(),
       ancestors: DomUtils.inspectAncestors(anchor),
       probe: DomUtils.probeComposers(container || anchor),
+      extra: adapter.debugExtra ? adapter.debugExtra() : undefined,
       events: state.debugLog,
     };
   }
@@ -1347,6 +1484,20 @@
     adapter.ensurePageStyles();
     const bar = getOrCreateStatusBar(adapter.getStatusBarMount);
 
+    if (adapter.probeOnly) {
+      bar.setPill(META.PILL_ID, {
+        label: COPY.PROBE_LABEL,
+        state: PILL_STATE.BUSY,
+        title: COPY.PROBE_TITLE,
+        onClick: () => onPillDebugToggle('pill-click-probe'),
+        onLongPress: onPillDebugToggle,
+        allowFixed: true,
+      });
+      trackDebugMountChange();
+      renderDebugHud();
+      return;
+    }
+
     if (!state.enabled) {
       bar.setPill(META.PILL_ID, {
         label: COPY.PAUSED_LABEL,
@@ -1449,6 +1600,7 @@
 
   function onKeyDown(e) {
     try {
+      if (adapter.probeOnly) return;
       if (!state.enabled || !e.isTrusted || e.defaultPrevented) return;
       if (!adapter.isChatRoute()) return;
       if (InputClassifier.isImeKey(e)) return;
@@ -1544,7 +1696,7 @@
         return;
       }
 
-      // Fail-closed: swallow any other modified Enter chord (Option+Enter, Cmd+Enter, etc.).
+      // Fail-closed: swallow any other modified Enter chord (Option+Enter, stray Ctrl/Cmd+Enter, etc.).
       e.preventDefault();
       e.stopPropagation();
       logDebug('key-enter', `${mods}:blocked`);

@@ -7,16 +7,17 @@ Userstyles, userscripts, and static filter lists for mobile Safari (wBlock) and 
 | File | Version | Type | Raw Install URL |
 | :--- | :--- | :--- | :--- |
 | [`styles/search-ai-lite.user.css`](./styles/search-ai-lite.user.css) | `0.1.2` | UserStyle | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/styles/search-ai-lite.user.css` |
-| [`scripts/ai-chat-enter-guard.user.js`](./scripts/ai-chat-enter-guard.user.js) | `0.2.7` | UserScript | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/ai-chat-enter-guard.user.js` |
+| [`scripts/ai-chat-enter-guard.user.js`](./scripts/ai-chat-enter-guard.user.js) | `0.2.8` | UserScript | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/ai-chat-enter-guard.user.js` |
 | [`scripts/search-ai-studio-ux.user.js`](./scripts/search-ai-studio-ux.user.js) | `0.1.1` | UserScript | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/search-ai-studio-ux.user.js` |
 | [`scripts/raw-file-saver.user.js`](./scripts/raw-file-saver.user.js) | `0.1.1` | UserScript | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/raw-file-saver.user.js` |
 | `filters/.gitkeep` | — | Filter Dir | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/filters/.gitkeep` |
 
 ## AI Chat Enter Guard (`scripts/ai-chat-enter-guard.user.js`)
 
-- **What & Why:** Prevents accidental message submission across desktop browsers by standardizing chat shortcuts: `Enter` and `Shift+Enter` insert newlines, `Ctrl+Enter` sends, and stray modified Enter chords (`Cmd+Enter`, `Option+Enter`, etc.) are blocked fail-closed. Includes an interactive Shadow DOM status pill (`enter:newline` / `enter:native`) to pause or resume per origin.
+- **What & Why:** Prevents accidental message submission across desktop browsers by standardizing chat shortcuts: `Enter` and `Shift+Enter` insert newlines, `Cmd+Enter` (macOS) / `Ctrl+Enter` (non-macOS) sends, and stray modified Enter chords (`Option+Enter`, opposite `Ctrl`/`Cmd+Enter`, etc.) are blocked fail-closed. Aligned with native `Cmd+Enter` settings in Antigravity and AI Studio. Includes an interactive Shadow DOM status pill (`enter:newline` / `enter:native`) to pause or resume per origin.
 - **Where:**
   - **Gemini (`gemini.google.com`):** Strictly scoped to allowlisted composer routes (`/`, `/app/*`, `/notebook/*`, `/students/*`, `/scheduled/*`, `/personalization-settings/*`, with optional `/u/<n>` account prefix).
   - **Google Search AI Mode (`google.com/search`, `google.com/aimode`):** Activates when `udm=50`, `atvm=1`, `/aimode*`, or the AI Mode input plate (`button[data-xid="input-plate-send-button"]`) is present.
+  - **Gemini Notebook (`notebook.google.com/notebook/*`):** Currently **probe-only** (`enter:probe`) — leaves Enter native and exposes the Debug HUD for capturing composer/disclaimer selectors.
 - **How:** Single-file, zero-dependency userscript structured in 5 pillars (constants/styles, input classifier & DOM utilities, shared Shadow DOM status bar, site adapters, and guard/watchdog controller). Uses Trusted-Types-safe DOM construction (`createElement` / `textContent` only).
-- **Opt-in Debug HUD (CSP-safe):** Inert by default. Right-click or long-press (~600ms) the status pill to toggle a collapsible top-viewport Shadow DOM inspector showing environment/viewport metrics, route/composer/send-button state, a 6-level ancestor & sibling scrim chain, DOM input/button probes, and a rolling event log (keystrokes, focus, mount changes, anchor resizes), with **Sync**, **3s** delayed frozen capture, one-tap **Copy** (JSON), and **Off**.
+- **Opt-in Debug HUD (CSP-safe):** Inert by default. Right-click or long-press (~600ms) the status pill (or left-click `enter:probe`) to toggle a collapsible top-viewport Shadow DOM inspector showing environment/viewport metrics, route/composer/send-button state, a 6-level ancestor & sibling scrim chain, DOM input/button probes, and a rolling event log (keystrokes, focus, mount changes, anchor resizes), with **Sync**, **3s** delayed frozen capture, one-tap **Copy** (JSON), and **Off**.
