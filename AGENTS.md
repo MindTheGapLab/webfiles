@@ -66,3 +66,13 @@ Repository guidelines for AI coding agents and maintainers working on userstyles
   - **Secondary `708px` cap & 5-track dock grid:** Even after lifting `calc(100% - 320px)`, `pWvJNd` / `ilZyRc` stayed at `708px` (`flex: 0 0 auto` + inner `mZJni` `max-width: 708px`), while the fixed bottom composer dock (`y4VEUd`) uses a 5-track grid (`84px 604px 60px 260px 20px`) with `t0ITR` capped at `728px` (`mr: -20px`). `v0.1.1` filters out empty `w: 0` spacer siblings before stamping `data-wf-rhs-wide`, applies `width: 100%; max-width: 100%; flex: 1 1 0%; min-width: 0` plus `> div { max-width: 100% }`, and widens the fixed 5-track composer dock (`grid-column: 2 / -2; width: 100%; margin-right: 0`) only while `[data-container-id="rhs-col"]` is present so new-thread views remain untouched.
   - Shares `window.__wfStatusBar` cleanly with `ai-chat-enter-guard.user.js` regardless of script load order, with full standalone fallback if installed alone.
   - Persists state in `localStorage` under `wf:search-ai:hide-rhs` (default `true` = hidden).
+
+## Companion Project: `scripts/ai-chat-navigator.user.js` (v0.1.0)
+
+- **Objective:** Replicate Google AI Studio's proportional right-edge minimap scrollbar (`ms-items-scrollbar` style) for Gemini and Google Search AI Mode with zero mutations to Angular or Wiz DOM trees.
+- **Implementation Notes:**
+  - **Adapters:**
+    - `GeminiAdapter`: scrolls `infinite-scroller[data-test-id="chat-history-container"]`, discovers turns via `user-query` (and sibling `model-response` for `h2`/`h3` section headings), and aligns the rail to the scroller's right edge so Canvas / side panels stay unobstructed.
+    - `SearchAiModeAdapter`: scrolls `window`, discovers turns via `div[data-scope-id="turn"]`, strips the `"AI Mode reply for "` prefix from the turn heading for previews, and excludes `[data-container-id="rhs-col"]` when collecting `h2`/`h3` section headings.
+  - **Scroll Hot-Path Discipline:** Turn offsets are measured in a single batched read pass on debounced mutations, `ResizeObserver`, and `data-wf-hide-rhs` attribute changes; the passive `scroll` listener only updates the viewport handle and active capsule from cached offsets inside `requestAnimationFrame`.
+  - **UX & Shared Status Bar:** Includes top/bottom jump chevrons, click-and-drag handle scrubbing, click-to-jump track, and a left-popping hover popover listing the turn preview plus up to 12 clickable `h2`/`h3` section links. Registers a conditional `nav:on` / `nav:off` pill in `window.__wfStatusBar` (persisted in `localStorage` under `wf:chat-nav:enabled`) whenever `>= 2` turns exist.
