@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         Search AI Mode — RHS Toggle
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.0
-// @description  Hides Google Search AI Mode's right-hand sources column by default, expands the center reading lane, and adds a toggle pill to the shared status bar.
+// @version      0.1.1
+// @description  Hides Google Search AI Mode's right-hand sources column by default, expands the center reading lane and active composer dock to full width, and adds a toggle pill to the shared status bar.
 // @match        https://www.google.com/search*
 // @match        https://www.google.com/aimode*
 // @match        https://google.com/search*
@@ -22,7 +22,7 @@
   if (window !== window.top) return;
 
   const META = Object.freeze({
-    VERSION: '0.1.0',
+    VERSION: '0.1.1',
     SCRIPT_KEY: '__wfSearchAiRhsToggle',
     STATUS_BAR_KEY: '__wfStatusBar',
     HOST_ID: 'wf-status-bar-host',
@@ -30,9 +30,11 @@
     PILL_ID: 'rhs-toggle',
     STORAGE_KEY: 'wf:search-ai:hide-rhs',
     HTML_ATTR: 'data-wf-hide-rhs',
+    HAS_RHS_ATTR: 'data-wf-has-rhs',
     TAG_DONE: 'wfRhsTagged',
     TAG_WRAP: 'wfRhsWrap',
     TAG_WIDE: 'wfRhsWide',
+    TAG_DOCK: 'wfRhsDock',
   });
 
   if (window[META.SCRIPT_KEY]) return;
@@ -54,6 +56,9 @@
     BAR_HEIGHT_PX: 32,
     FALLBACK_BOTTOM_PX: 6,
     MAX_ANCESTOR_STEPS: 10,
+    DOCK_ANCESTOR_STEPS: 6,
+    MIN_DOCK_GRID_COLS: 5,
+    MIN_CONTENT_WIDTH_PX: 200,
   });
 
   const MOUNT_MODE = Object.freeze({
@@ -131,7 +136,19 @@
       display: none !important;
     }
     html[${META.HTML_ATTR}="1"] [data-wf-rhs-wide="1"] {
+      width: 100% !important;
       max-width: 100% !important;
+      flex: 1 1 0% !important;
+      min-width: 0 !important;
+    }
+    html[${META.HTML_ATTR}="1"] [data-wf-rhs-wide="1"] > div {
+      max-width: 100% !important;
+    }
+    html[${META.HTML_ATTR}="1"][${META.HAS_RHS_ATTR}="1"] [data-wf-rhs-dock="1"] {
+      grid-column: 2 / -2 !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      margin-right: 0 !important;
     }
   `;
 
@@ -239,6 +256,14 @@
     if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse') return false;
     const op = parseFloat(s.opacity);
     return Number.isNaN(op) || op > 0;
+  }
+
+  function isContentSibling(el) {
+    if (!(el instanceof HTMLElement) || el.tagName !== 'DIV') return false;
+    if (getComputedStyle(el).display === 'none') return false;
+    const r = el.getBoundingClientRect();
+    if (r.width >= LAYOUT.MIN_CONTENT_WIDTH_PX) return true;
+    return el.childElementCount > 0 && (el.textContent || '').trim().length > 0;
   }
 
   function getStatusBarMount() {
@@ -432,26 +457,31 @@
     return isSearchAiUrl() || Boolean(findSearchAiPlate());
   }
 
-  function applyRootFlag() {
+  function setRootAttr(name, enabled) {
     const root = document.documentElement;
     if (!root) return;
-    if (isAiModeActive() && state.hidden) {
-      if (root.getAttribute(META.HTML_ATTR) !== '1') {
-        root.setAttribute(META.HTML_ATTR, '1');
-      }
-    } else if (root.hasAttribute(META.HTML_ATTR)) {
-      root.removeAttribute(META.HTML_ATTR);
+    if (enabled) {
+      if (root.getAttribute(name) !== '1') root.setAttribute(name, '1');
+    } else if (root.hasAttribute(name)) {
+      root.removeAttribute(name);
     }
+  }
+
+  function applyRootFlags(hasRhs) {
+    const active = isAiModeActive();
+    setRootAttr(META.HTML_ATTR, active && state.hidden);
+    setRootAttr(META.HAS_RHS_ATTR, active && Boolean(hasRhs));
   }
 
   function tagRhsLayouts() {
     const nodes = document.querySelectorAll(SEL.untaggedRhsCol);
     if (!nodes.length) return;
 
+    const toMarkDone = [];
     const toWrap = [];
     const toWide = [];
 
-    // Read pass: identify each rhs-col's flex wrapper and capped sibling lanes.
+    // Read pass: identify each rhs-col's flex wrapper and active content lanes.
     for (const rhs of nodes) {
       if (!(rhs instanceof HTMLElement)) continue;
       const wrap = rhs.parentElement;
@@ -465,9 +495,11 @@
       if (!(flexRow instanceof HTMLElement) || flexRow === document.body) continue;
       if (!getComputedStyle(flexRow).display.includes('flex')) continue;
 
+      let foundContentSibling = false;
       for (const child of flexRow.children) {
-        if (child instanceof HTMLElement && child !== wrap && child.tagName === 'DIV') {
+        if (child !== wrap && isContentSibling(child)) {
           toWide.push(child);
+          foundContentSibling = true;
         }
       }
 
@@ -481,16 +513,20 @@
         turnRoot !== document.documentElement
       ) {
         for (const child of turnRoot.children) {
-          if (child instanceof HTMLElement && child !== turnWrap && child.tagName === 'DIV') {
+          if (child !== turnWrap && isContentSibling(child)) {
             toWide.push(child);
           }
         }
       }
+
+      if (foundContentSibling) {
+        toMarkDone.push(rhs);
+      }
     }
 
     // Write pass: apply attributes in one batch to avoid layout thrashing.
-    for (const rhs of nodes) {
-      if (rhs instanceof HTMLElement) rhs.dataset[META.TAG_DONE] = '1';
+    for (const rhs of toMarkDone) {
+      rhs.dataset[META.TAG_DONE] = '1';
     }
     for (const el of toWrap) {
       el.dataset[META.TAG_WRAP] = '1';
@@ -500,17 +536,38 @@
     }
   }
 
+  function tagComposerDock() {
+    const plate = findSearchAiPlate();
+    if (!plate) return;
+
+    let cur = plate;
+    for (let i = 0; i < LAYOUT.DOCK_ANCESTOR_STEPS && cur instanceof HTMLElement; i += 1, cur = cur.parentElement) {
+      const parent = cur.parentElement;
+      if (!(parent instanceof HTMLElement) || parent === document.body) break;
+      const ps = getComputedStyle(parent);
+      if (ps.position === 'fixed' && ps.display.includes('grid')) {
+        const trackCount = ps.gridTemplateColumns.trim().split(/\s+/).filter(Boolean).length;
+        if (trackCount >= LAYOUT.MIN_DOCK_GRID_COLS) {
+          if (cur.dataset[META.TAG_DOCK] !== '1') {
+            cur.dataset[META.TAG_DOCK] = '1';
+          }
+        }
+        return;
+      }
+    }
+  }
+
   function onPillToggle() {
     state.hidden = !state.hidden;
     writeBool(META.STORAGE_KEY, state.hidden);
-    applyRootFlag();
-    renderPill();
+    const hasRhs = Boolean(document.querySelector(SEL.rhsCol));
+    applyRootFlags(hasRhs);
+    renderPill(hasRhs);
   }
 
-  function renderPill() {
+  function renderPill(hasRhs) {
     if (!document.body) return;
-    const hasRhs = isAiModeActive() && Boolean(document.querySelector(SEL.rhsCol));
-    if (!hasRhs) {
+    if (!isAiModeActive() || !hasRhs) {
       window[META.STATUS_BAR_KEY]?.removePill(META.PILL_ID);
       return;
     }
@@ -526,20 +583,25 @@
 
   function sync() {
     const active = isAiModeActive();
-    applyRootFlag();
     if (!active) {
+      applyRootFlags(false);
       window[META.STATUS_BAR_KEY]?.removePill(META.PILL_ID);
       return;
     }
+    const hasRhs = Boolean(document.querySelector(SEL.rhsCol));
     injectStyleOnce();
-    tagRhsLayouts();
-    renderPill();
+    applyRootFlags(hasRhs);
+    if (hasRhs) {
+      tagRhsLayouts();
+      tagComposerDock();
+    }
+    renderPill(hasRhs);
   }
 
   // Apply root flag + pre-paint stylesheet at document-start when URL is already AI Mode.
   if (isSearchAiUrl()) {
     injectStyleOnce();
-    applyRootFlag();
+    setRootAttr(META.HTML_ATTR, state.hidden);
   }
 
   function boot() {
