@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UAI AI Chat Declutter
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.5
+// @version      0.1.6
 // @description  Declutters AI chat interfaces: hides Google Search AI Mode's RHS rail by default (expanding reading lane & composer dock), hides Gemini zero-state hero greeting & suggestions, and enforces collapse-by-default for collapsible elements (starting with Gemini inline Canvas previews).
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
@@ -23,7 +23,7 @@
   if (window !== window.top) return;
 
   const META = Object.freeze({
-    VERSION: '0.1.5',
+    VERSION: '0.1.6',
     SCRIPT_KEY: '__wfSearchAiRhsToggle',
     STATUS_BAR_KEY: '__wfStatusBar',
     HOST_ID: 'wf-status-bar-host',
@@ -250,10 +250,10 @@
   });
 
   const COPY = Object.freeze({
-    HIDDEN_LABEL: 'rhs:off',
-    HIDDEN_TITLE: 'Right-hand sources rail hidden — click to show',
-    SHOWN_LABEL: 'rhs:on',
-    SHOWN_TITLE: 'Right-hand sources rail visible — click to hide',
+    HIDDEN_LABEL: 'Declutter',
+    HIDDEN_TITLE: 'Declutter active (RHS sources rail hidden) — click to show raw page',
+    SHOWN_LABEL: 'Declutter',
+    SHOWN_TITLE: 'Declutter off (RHS sources rail visible) — click to hide',
   });
 
   // Pure attribute selectors (zero :has() overhead during streaming mutations).

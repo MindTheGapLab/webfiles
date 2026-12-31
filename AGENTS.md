@@ -37,7 +37,7 @@ All core `uai-ai-chat-*` scripts share one Shadow DOM pill bar without external 
 | `uai-ai-chat-navigator.user.js` | `__wfChatNavigator` | `chat-nav`, `chat-nav-all` | `wf:chat-nav:enabled` (`true`) | `#wf-chat-nav-host` |
 | `uai-ai-chat-usage.user.js` | `__wfChatUsage` | `chat-usage` (Gemini only) | `wf:chat-usage:cache:<acct>` (5m TTL JSON) | uses shared `#wf-status-bar-host` |
 
-- **Load-order caveat & self-healing CSS:** `window.__wfStatusBar.setMountResolver()` keeps the first registered resolver. All status-bar scripts share `getMountInfo()` parity and `.input-glow-anchor` (Gemini) / `BELOW_OVERLAY` plate (Search AI Mode) mount targets. Companion scripts (`navigator 0.1.6`, `declutter 0.1.5`, `usage 0.1.1`) inject one-time `#wf-pill-nowrap-patch` (`flex-wrap: nowrap; white-space: nowrap; flex-shrink: 0`) and `#wf-pill-mobile-patch` (`@media (max-width: 600px), (pointer: coarse)` compact pills + horizontal pan) styles into an existing `#wf-status-bar-host` ShadowRoot so pills stay single-line and pannable even if an older `enter-guard` owns the bar. On Gemini, `uai-ai-chat-declutter.user.js` runs silently without touching `window.__wfStatusBar`.
+- **Load-order caveat & self-healing CSS:** `window.__wfStatusBar.setMountResolver()` keeps the first registered resolver. All status-bar scripts share `getMountInfo()` parity and `.input-glow-anchor` (Gemini) / `BELOW_OVERLAY` plate (Search AI Mode) mount targets. Companion scripts (`navigator 0.1.6`, `declutter 0.1.6`, `usage 0.1.2`) inject one-time `#wf-pill-nowrap-patch` (`flex-wrap: nowrap; white-space: nowrap; flex-shrink: 0`) and `#wf-pill-mobile-patch` (`@media (max-width: 600px), (pointer: coarse)` compact pills + horizontal pan) styles into an existing `#wf-status-bar-host` ShadowRoot so pills stay single-line and pannable even if an older `enter-guard` owns the bar. On Gemini, `uai-ai-chat-declutter.user.js` runs silently without touching `window.__wfStatusBar`.
 - **Shared Gemini Stop-Button Selector:** `gem-icon-button.send-button.stop, button[aria-label="Stop response"], mat-icon[fonticon="stop"]` (verified against live Gemini DOM; reused across `navigator`, `usage`, and future `enter-guard` heartbeat).
 - **Standalone fallback:** Every script embeds the same `getOrCreateStatusBar()` helper so any single file can be installed alone.
 
@@ -69,7 +69,7 @@ All core `uai-ai-chat-*` scripts share one Shadow DOM pill bar without external 
   - **No URL hash triggers:** `#wf-debug=1` / `#wf-debug=0` was removed in `v0.2.6`; keep debug toggling strictly on the pill (right-click or long-press) and HUD **Off** button.
   - **Status (`v0.3.1`):** Verified across Crest (Violentmonkey) and Safari (wBlock). Resets `state.composerSeen = false` when leaving a chat route to prevent stale latched pills on non-chat/interstitial screens. Mobile iOS edge cases remain deprioritized. Note: next local bump (`0.3.2`) should mirror `white-space: nowrap; flex-shrink: 0;` + mobile horizontal-pan `@media` in `STATUS_BAR_CSS` (already self-healed at runtime by companion scripts).
 
-## Companion Project: UAI AI Chat Declutter — `scripts/uai-ai-chat-declutter.user.js` (v0.1.5)
+## Companion Project: UAI AI Chat Declutter — `scripts/uai-ai-chat-declutter.user.js` (v0.1.6)
 
 - **Core Doctrine ("So Spoke The Declutter"):** **What is collapsible starts collapsed by default.** New UI noise (expanded previews, thinking panels, tall code blocks, completed turns) belongs in this script rather than `navigator`, implemented non-destructively (clicking native framework collapse controls or using pure `data-wf-*` attribute + CSS rules without injecting foreign sibling DOM nodes into Angular/Wiz trees) while always honoring manual user re-opens.
 - **Gemini (`v0.1.3`+, silent rule engine + `v0.1.5` zero-state CSS):**
@@ -78,7 +78,7 @@ All core `uai-ai-chat-*` scripts share one Shadow DOM pill bar without external 
   - Uses a `GEMINI_COLLAPSE_RULES` registry, starting with `inline-canvas-preview` (`immersive-entry-chip` -> `inline-preview` -> native `gem-icon-button[fonticonname="close"] button` / `button[aria-label="Close"]`) so Angular itself swaps expanded previews down to compact `gem-processing-card` (`Open` button).
   - Tracks handled/user-clicked hosts in a `WeakSet` (`handledHosts`) plus a capture-phase trusted `click` listener so manually opened cards stay open. Skips actively streaming previews (`[aria-busy="true"]`) and observes `aria-busy` attribute flips so cards fold cleanly once streaming ends, preserving composer focus (`preventScroll: true`) if the user is typing.
 - **Google Search AI Mode (`v0.1.2`+, RHS rail & full-width lane):**
-  - Hides `[data-container-id="rhs-col"]` by default without deleting DOM nodes, expands the center response/header lanes and active composer dock to full width (`924px`), and exposes a one-click `rhs:off` / `rhs:on` toggle pill in `#wf-status-bar-host` whenever an RHS rail exists.
+  - Hides `[data-container-id="rhs-col"]` by default without deleting DOM nodes, expands the center response/header lanes and active composer dock to full width (`924px`), and exposes a one-click `Declutter` toggle pill in `#wf-status-bar-host` whenever an RHS rail exists.
   - Uses pure attribute selectors (`html[data-wf-hide-rhs="1"]` + `data-wf-has-rhs="1"` + `data-wf-rhs-wrap` / `data-wf-rhs-wide` / `data-wf-rhs-dock` stamped in a read-then-write pass) instead of `:has()` chains so streaming mutations stay fast on long chats.
   - **Secondary `708px` cap & 5-track dock grid:** Filters out empty `w: 0` spacer siblings before stamping `data-wf-rhs-wide`, applies `width: 100%; max-width: 100%; flex: 1 1 0%; min-width: 0` plus `> div { max-width: 100% }` (gated on `[data-wf-has-rhs="1"]`), and widens the fixed 5-track composer dock (`grid-column: 2 / -2; width: 100%; margin-right: 0`) only while `[data-container-id="rhs-col"]` is present so new-thread views remain untouched. `tagComposerDock()` short-circuits when `plate.closest('[data-wf-rhs-dock="1"]')` already matches.
   - Persists state in `localStorage` under `wf:search-ai:hide-rhs` (default `true` = hidden).
@@ -94,15 +94,15 @@ All core `uai-ai-chat-*` scripts share one Shadow DOM pill bar without external 
   - **One-Shot History Hydration (`v0.1.6`):** Per-route manual trigger (`Load full chat` -> `Loading…` -> `Full chat`, resetting on route change). Captures `savedWasAtBottom` and `savedDistFromBottom` when clicked, steps upward until `1950ms` idle or `40` steps, and restores cleanly to bottom (if started near bottom) or exact distance-from-bottom. Once settled (`data-state="ok"`), regular left-click is inert (`cursor: default`); Shift+click or right-click/long-press force-rechecks. Disabled (`aria-disabled="true"`, dimmed, `cursor: not-allowed`) whenever Gemini is actively streaming (`GEMINI_STOP_SEL`).
   - **Trackpad Ergonomics & Hover Popover (`v0.1.5`+):** Expanded desktop rail width to `36px` (popover `right: 42px`), widened `.item` hit targets to `36×22px` with `8×12px` capsules (`10×15px` hover, `10×16px` active), `24px` chevrons, and `8px`/`10px` drag handle. Opaque `#141417` hover card (`360px` wide, `max-height: 380px`, `240`-char preview clamped to 5 lines, `max-height: 240px` section list with up to 12 clickable `h2`/`h3` links). Registers conditional `Navigator` (green/gray dot) plus Gemini-only `Load full chat` / `Loading…` / `Full chat` pills whenever `>= 2` turns exist.
 
-## Companion Project: UAI AI Chat Usage Limits — `scripts/uai-ai-chat-usage.user.js` (v0.1.1)
+## Companion Project: UAI AI Chat Usage Limits — `scripts/uai-ai-chat-usage.user.js` (v0.1.2)
 
-- **Objective:** Display a compact split `5h | 7d` quota status pill inside `#wf-status-bar-host` on Gemini chat routes without navigating away to `/usage`.
+- **Objective:** Display a compact split `5h | 7d` quota status pill with relative reset countdowns inside `#wf-status-bar-host` on Gemini chat routes without navigating away to `/usage`.
 - **Transport & Parsing:**
   - Uses same-origin `fetch('/usage', { credentials: 'same-origin' })` (preserving `/u/<n>` account prefix when present).
   - Gemini embeds the `UsagePageQuery` initial JSON directly inside `/usage`'s HTML (`"poolType":"GXU_FIVE_HOURLY"` and `"poolType":"GXU_WEEKLY"` with decimal `percentageUsed` and ISO `gxu.windowRefreshesAt`), avoiding CSRF tokens, protobuf decoding, and rotating Relay persisted-query hashes.
   - Uses bounded brace-matching (`indexOf` + `JSON.parse`, zero regex backtracking) and skips secondary extra-usage fragments that lack `percentageUsed`.
-- **Visuals, Caching & Triggers (`v0.1.1`):**
-  - Injects `#wf-usage-pill-style` into `#wf-status-bar-host` and inserts `.wf-u-wrap` before `.txt` (preserving `.txt` as `lastElementChild`). Each segment (`5h`, `7d`) renders a translucent full-height fill + `2px` bottom traffic-light bar (`<60%` green, `60–79%` amber, `80–94%` orange, `>=95%` red) separated by a `1px` vertical divider, dimming while fetching.
+- **Visuals, Caching & Triggers (`v0.1.2`):**
+  - Injects `#wf-usage-pill-style` into `#wf-status-bar-host` and inserts `.wf-u-wrap` before `.txt` (preserving `.txt` as `lastElementChild`). Each segment (`5h`, `7d`) renders a translucent progress fill + `2px` bottom traffic-light bar (`<60%` green, `60–79%` amber, `80–94%` orange, `>=95%` red) plus a static relative reset countdown (`in 2h15m`, `in 5d10h`), updated on fetch/turn/click without per-second timers.
   - Multi-tab `localStorage` cache (`wf:chat-usage:cache:<acct>`, 5-minute TTL) synced across tabs via `window` `storage` events.
   - Fetches lazily (`1400ms` after boot if stale), after a streamed reply finishes (using the verified `GEMINI_STOP_SEL`, 90s cooldown), on tab visibility return if stale, and on pill click (3s manual debounce). Shift+click or right-click/long-press opens `/usage` in a new tab.
   - Fails closed with 10-minute backoff if `/usage` lacks quota pools.
@@ -116,7 +116,7 @@ All core `uai-ai-chat-*` scripts share one Shadow DOM pill bar without external 
 ## Pending Queue
 
 - Search AI Mode Navigator right-edge positioning fix (Task A: measure content lane & composer plate bottom clearance, coordinate clean right gutter via root attribute).
-- `Declutter` pill unification across Gemini + Search AI Mode (Task B) & non-destructive zero-DOM-injection default-folded code blocks (Task C).
+- Non-destructive zero-DOM-injection default-folded code blocks (Task C).
 - Streaming heartbeat & silent-hang detector in `enter-guard` (Task D).
 - Mirror `white-space: nowrap; flex-shrink: 0;` + mobile horizontal-pan `@media` directly into `uai-ai-chat-enter-guard.user.js` (`0.3.2`) locally on `srv1855396` (runtime-patched in the meantime by companion scripts).
 - Optional Search AI Mode `Export` pill integration with `MindTheGapLab/google-ai-canvas-exporter` (`mtgl.3` hooks: `dataset.gceReady` + `suppressFab: true` on `gce:open`).
@@ -135,6 +135,7 @@ All core `uai-ai-chat-*` scripts share one Shadow DOM pill bar without external 
 - `16f5b41` — Navigator `0.1.4` (one-shot history trigger, wider opaque `#141417` popover, scrollbar-aware inset, `Navigator` pill rename, dynamic turn-click & top/bottom snap fixes)
 - `24a9808` — Declutter `0.1.3` (Gemini collapse-by-default doctrine for inline Canvas previews) + docs sync
 - `e4a7c28` — Navigator `0.1.5` (taller rail, wider targets, pill nowrap), Declutter `0.1.4`, Usage `0.1.0` + docs sync
+- `b77a32a` — Usage `0.1.1` (split 5h|7d pill), Navigator `0.1.6` (stream-locked hydration, compact mobile rail), Declutter `0.1.5` + docs sync
 
 ## Agent Workflow & Token Hygiene
 

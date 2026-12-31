@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         UAI AI Chat Usage Limits
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.1
-// @description  Displays compact Gemini 5-hour and weekly usage percentages inside the shared #wf-status-bar-host pill bar by reading /usage on demand with multi-tab caching.
+// @version      0.1.2
+// @description  Displays compact Gemini 5-hour and weekly usage percentages and reset countdowns inside the shared #wf-status-bar-host pill bar by reading /usage on demand with multi-tab caching.
 // @match        https://gemini.google.com/*
 // @grant        none
 // @noframes
@@ -20,7 +20,7 @@
   if (location.hostname !== 'gemini.google.com') return;
 
   const META = Object.freeze({
-    VERSION: '0.1.1',
+    VERSION: '0.1.2',
     SCRIPT_KEY: '__wfChatUsage',
     STATUS_BAR_KEY: '__wfStatusBar',
     STATUS_HOST_ID: 'wf-status-bar-host',
@@ -628,6 +628,20 @@
     }
   }
 
+  function formatCountdown(ms) {
+    if (!ms) return '';
+    const diffMs = ms - Date.now();
+    if (diffMs <= 0) return 'now';
+    const totalMins = Math.max(1, Math.round(diffMs / 60000));
+    if (totalMins < 60) return `in ${totalMins}m`;
+    const hours = Math.floor(totalMins / 60);
+    const mins = totalMins % 60;
+    if (hours < 24) return mins ? `in ${hours}h${mins}m` : `in ${hours}h`;
+    const days = Math.floor(hours / 24);
+    const remHours = hours % 24;
+    return remHours ? `in ${days}d${remHours}h` : `in ${days}d`;
+  }
+
   function formatAge(fetchedAt) {
     const mins = Math.max(0, Math.round((Date.now() - fetchedAt) / 60000));
     if (mins < 1) return 'just now';
@@ -642,7 +656,8 @@
     return 'ok';
   }
 
-  function buildSplitSegment(prefix, pct) {
+  function buildSplitSegment(prefix, pool) {
+    const pct = pool.pct;
     const clamped = Math.max(0, Math.min(100, pct));
     const seg = document.createElement('span');
     seg.className = 'wf-u-seg';
@@ -655,7 +670,8 @@
     barEl.className = 'wf-u-bar';
     const lbl = document.createElement('span');
     lbl.className = 'wf-u-lbl';
-    lbl.textContent = `${prefix} ${pct}%`;
+    const cd = formatCountdown(pool.resetsAtMs);
+    lbl.textContent = cd ? `${prefix} ${pct}% · ${cd}` : `${prefix} ${pct}%`;
 
     seg.append(fill, barEl, lbl);
     return seg;
@@ -690,8 +706,8 @@
     }
 
     const frag = document.createDocumentFragment();
-    if (snap.fiveHour) frag.appendChild(buildSplitSegment('5h', snap.fiveHour.pct));
-    if (snap.weekly) frag.appendChild(buildSplitSegment('7d', snap.weekly.pct));
+    if (snap.fiveHour) frag.appendChild(buildSplitSegment('5h', snap.fiveHour));
+    if (snap.weekly) frag.appendChild(buildSplitSegment('7d', snap.weekly));
     wrap.replaceChildren(frag);
   }
 
@@ -760,13 +776,15 @@
       const lines = [];
       if (snap.fiveHour) {
         const rst = formatReset(snap.fiveHour.resetsAtMs, false);
-        lines.push(`5-hour limit: ${snap.fiveHour.pct}% used${rst ? ` (resets ${rst})` : ''}`);
+        const cd = formatCountdown(snap.fiveHour.resetsAtMs);
+        lines.push(`5h: ${snap.fiveHour.pct}%${cd ? ` (${cd}` : ''}${rst ? `${cd ? ', ' : ' ('}${rst})` : (cd ? ')' : '')}`);
       }
       if (snap.weekly) {
         const rst = formatReset(snap.weekly.resetsAtMs, true);
-        lines.push(`Weekly limit: ${snap.weekly.pct}% used${rst ? ` (resets ${rst})` : ''}`);
+        const cd = formatCountdown(snap.weekly.resetsAtMs);
+        lines.push(`7d: ${snap.weekly.pct}%${cd ? ` (${cd}` : ''}${rst ? `${cd ? ', ' : ' ('}${rst})` : (cd ? ')' : '')}`);
       }
-      lines.push(`Updated ${formatAge(snap.fetchedAt)} · Click to refresh · Right-click to open /usage`);
+      lines.push(`${formatAge(snap.fetchedAt)} · click refresh · right-click /usage`);
       title = lines.join('\n');
     }
 
