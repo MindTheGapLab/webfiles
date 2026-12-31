@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         UAI AI Chat Enter Guard
+// @name         UAI AI Chat Enter Key Guard
 // @namespace    MindTheGapLab.webfiles
-// @version      0.3.0
-// @description  Makes Enter/Shift+Enter insert a newline, Cmd+Enter (macOS) / Ctrl+Enter send, and blocks stray modified Enter chords on Gemini, Google Search AI Mode, and Gemini Notebook.
+// @version      0.3.1
+// @description  Enter key guard for Gemini, Google Search AI Mode, and Gemini Notebook: Enter/Shift+Enter inserts a newline, Cmd+Enter (macOS) / Ctrl+Enter sends, and stray modified Enter chords are blocked.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
 // @match        https://www.google.com/aimode*
@@ -27,7 +27,7 @@
   // Pillar 1: Constants, Enums, Copy & Styles (future src/core/ + src/ui/*.css)
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.3.0',
+    VERSION: '0.3.1',
     GUARD_KEY: '__wfEnterGuard',
     STATUS_BAR_KEY: '__wfStatusBar',
     PILL_ID: 'enter-guard',
@@ -180,9 +180,9 @@
     ARMED_LABEL: 'enter:newline',
     ARMED_TITLE: `Enter / Shift+Enter: newline | ${SEND_CHORD_LABEL}: send | Right-click or long-press: debug HUD (click to pause)`,
     PAUSED_LABEL: 'enter:native',
-    PAUSED_TITLE: 'Enter Guard paused — Enter uses native submit | Right-click or long-press: debug HUD (click to re-enable)',
+    PAUSED_TITLE: 'Enter Key Guard paused — Enter uses native submit | Right-click or long-press: debug HUD (click to re-enable)',
     INIT_LABEL: 'enter:init',
-    INIT_TITLE: 'Enter Guard waiting for composer | Right-click or long-press: debug HUD (click to pause)',
+    INIT_TITLE: 'Enter Key Guard waiting for composer | Right-click or long-press: debug HUD (click to pause)',
     PROBE_LABEL: 'enter:probe',
     PROBE_TITLE: 'Probe-only adapter — Enter stays native | Click, right-click, or long-press: debug HUD',
     STREAMING_LABEL: 'streaming...',
@@ -1771,6 +1771,7 @@
 
     function sync() {
       if (!adapter.isChatRoute()) {
+        state.composerSeen = false;
         clearWarn(WARN_CODE.NO_COMPOSER);
         renderPill();
         return;

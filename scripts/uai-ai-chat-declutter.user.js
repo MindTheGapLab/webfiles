@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         UAI Search AI Mode — RHS Toggle
+// @name         UAI AI Chat Declutter
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.1
-// @description  Hides Google Search AI Mode's right-hand sources column by default, expands the center reading lane and active composer dock to full width, and adds a toggle pill to the shared status bar.
+// @version      0.1.2
+// @description  Declutters AI chat interfaces by removing visual noise and reclaiming reading width (currently hides Google Search AI Mode's right-hand sources column by default, expands the center lane and active composer dock, and adds a toggle pill).
 // @match        https://www.google.com/search*
 // @match        https://www.google.com/aimode*
 // @match        https://google.com/search*
@@ -12,8 +12,8 @@
 // @run-at       document-start
 // @author       MindTheGapLab
 // @homepageURL  https://github.com/MindTheGapLab/webfiles
-// @updateURL    https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-search-ai-rhs-toggle.user.js
-// @downloadURL  https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-search-ai-rhs-toggle.user.js
+// @updateURL    https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-ai-chat-declutter.user.js
+// @downloadURL  https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-ai-chat-declutter.user.js
 // ==/UserScript==
 
 (() => {
@@ -22,7 +22,7 @@
   if (window !== window.top) return;
 
   const META = Object.freeze({
-    VERSION: '0.1.1',
+    VERSION: '0.1.2',
     SCRIPT_KEY: '__wfSearchAiRhsToggle',
     STATUS_BAR_KEY: '__wfStatusBar',
     HOST_ID: 'wf-status-bar-host',
@@ -135,13 +135,13 @@
     html[${META.HTML_ATTR}="1"] [data-wf-rhs-wrap="1"] {
       display: none !important;
     }
-    html[${META.HTML_ATTR}="1"] [data-wf-rhs-wide="1"] {
+    html[${META.HTML_ATTR}="1"][${META.HAS_RHS_ATTR}="1"] [data-wf-rhs-wide="1"] {
       width: 100% !important;
       max-width: 100% !important;
       flex: 1 1 0% !important;
       min-width: 0 !important;
     }
-    html[${META.HTML_ATTR}="1"] [data-wf-rhs-wide="1"] > div {
+    html[${META.HTML_ATTR}="1"][${META.HAS_RHS_ATTR}="1"] [data-wf-rhs-wide="1"] > div {
       max-width: 100% !important;
     }
     html[${META.HTML_ATTR}="1"][${META.HAS_RHS_ATTR}="1"] [data-wf-rhs-dock="1"] {
@@ -284,7 +284,7 @@
     parent.appendChild(style);
   }
 
-  // Compatible with ai-chat-enter-guard's shared window.__wfStatusBar contract.
+  // Compatible with uai-ai-chat-enter-guard's shared window.__wfStatusBar contract.
   function getOrCreateStatusBar(mountResolver) {
     if (window[META.STATUS_BAR_KEY]) {
       window[META.STATUS_BAR_KEY].setMountResolver?.(mountResolver);
@@ -538,7 +538,7 @@
 
   function tagComposerDock() {
     const plate = findSearchAiPlate();
-    if (!plate) return;
+    if (!plate || plate.closest('[data-wf-rhs-dock="1"]')) return;
 
     let cur = plate;
     for (let i = 0; i < LAYOUT.DOCK_ANCESTOR_STEPS && cur instanceof HTMLElement; i += 1, cur = cur.parentElement) {

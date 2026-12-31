@@ -25,11 +25,11 @@ Repository guidelines for AI coding agents and maintainers working on userstyles
 5. **Required Metadata Headers:** Every `.user.css` and `.user.js` file must declare `@author`, `@homepageURL`, `@updateURL`, and `@downloadURL`.
 6. **Trusted Types Safety on Google Properties:** Never use `innerHTML` or string-evaluated injection on `google.com` / `gemini.google.com`. Build all UI with `document.createElement`, `textContent`, and `append`.
 
-## Active Project: `scripts/uai-ai-chat-enter-guard.user.js` (v0.3.0)
+## Active Project: UAI AI Chat Enter Key Guard — `scripts/uai-ai-chat-enter-guard.user.js` (v0.3.1)
 
 ### What, Why, Where, How
 
-- **Objective:** Standardized desktop-first chat Enter guard (`Enter` / `Shift+Enter` = newline, `Cmd+Enter` on macOS / `Ctrl+Enter` elsewhere = send, stray modified Enter chords blocked) with IME grace handling (`80ms`), popup/mention-menu awareness, streaming/busy feedback, and a clickable Shadow DOM status pill.
+- **Objective:** Standardized desktop-first chat enter key guard (`Enter` / `Shift+Enter` = newline, `Cmd+Enter` on macOS / `Ctrl+Enter` elsewhere = send, stray modified Enter chords blocked) with IME grace handling (`80ms`), popup/mention-menu awareness, streaming/busy feedback, and a clickable Shadow DOM status pill.
 - **Target Coverage (Desktop-First Milestone — Complete):**
   - `Gemini` (`gemini.google.com`) — verified via `GeminiAdapter`
   - `Google Search AI Mode` (`google.com/search`, `/aimode`) — verified via `SearchAiModeAdapter`
@@ -54,25 +54,26 @@ Repository guidelines for AI coding agents and maintainers working on userstyles
 
 ### Current Status & Open Follow-Ups (Handoff)
 
-- **Working (`v0.3.0` Milestone):** Full desktop lineup covered under one unified `Cmd+Enter` (macOS) / `Ctrl+Enter` (non-macOS) send chord across Gemini, Google Search AI Mode, Gemini Notebook (userscript), plus Antigravity and AI Studio (native settings). All three userscript adapters verified across Crest (Violentmonkey) and Safari (wBlock).
-- **Deferred #1 — Logged-out Gemini splash pill (low priority):** Signed-out Gemini interstitial screens can still show the pill if `composerSeen` was previously latched.
-- **Deferred #2 — Mobile iOS edge cases:** Orion iOS Violentmonkey instability and Safari hydrated-thread pill collapse remain deprioritized while using native iOS apps on phone.
+- **Working (`v0.3.1`):** Full desktop lineup covered under one unified `Cmd+Enter` (macOS) / `Ctrl+Enter` (non-macOS) send chord across Gemini, Google Search AI Mode, Gemini Notebook (userscript), plus Antigravity and AI Studio (native settings). `v0.3.1` resets `state.composerSeen` on non-chat route transitions and standardizes "Enter Key Guard" naming.
+- **Deferred — Mobile iOS edge cases:** Orion iOS Violentmonkey instability and Safari hydrated-thread pill collapse remain deprioritized while using native iOS apps on phone.
 
-## Companion Project: `scripts/uai-search-ai-rhs-toggle.user.js` (v0.1.1)
+## Companion Project: UAI AI Chat Declutter — `scripts/uai-ai-chat-declutter.user.js` (v0.1.2)
 
-- **Objective:** Hide Google Search AI Mode's `320px` right-hand sources rail (`[data-container-id="rhs-col"]`) by default without deleting DOM nodes, expand the center response/header lanes and active composer dock to full width (`924px`), and expose a one-click `rhs:off` / `rhs:on` toggle pill in the shared `#wf-status-bar-host` Shadow DOM bar whenever an RHS rail exists.
+- **Objective:** General AI chat HUD/chrome declutterer. Currently hides Google Search AI Mode's `320px` right-hand sources rail (`[data-container-id="rhs-col"]`) by default without deleting DOM nodes, expands the center response/header lanes and active composer dock to full width (`924px`), and exposes a one-click `rhs:off` / `rhs:on` toggle pill in the shared `#wf-status-bar-host` Shadow DOM bar whenever an RHS rail exists.
 - **Implementation Notes:**
   - Uses pure attribute selectors (`html[data-wf-hide-rhs="1"]` + `data-wf-has-rhs="1"` + `data-wf-rhs-wrap` / `data-wf-rhs-wide` / `data-wf-rhs-dock` stamped in a read-then-write pass) instead of `:has()` chains so streaming mutations stay fast on long chats.
-  - **Secondary `708px` cap & 5-track dock grid:** Even after lifting `calc(100% - 320px)`, `pWvJNd` / `ilZyRc` stayed at `708px` (`flex: 0 0 auto` + inner `mZJni` `max-width: 708px`), while the fixed bottom composer dock (`y4VEUd`) uses a 5-track grid (`84px 604px 60px 260px 20px`) with `t0ITR` capped at `728px` (`mr: -20px`). `v0.1.1` filters out empty `w: 0` spacer siblings before stamping `data-wf-rhs-wide`, applies `width: 100%; max-width: 100%; flex: 1 1 0%; min-width: 0` plus `> div { max-width: 100% }`, and widens the fixed 5-track composer dock (`grid-column: 2 / -2; width: 100%; margin-right: 0`) only while `[data-container-id="rhs-col"]` is present so new-thread views remain untouched.
+  - **Secondary `708px` cap & 5-track dock grid:** Even after lifting `calc(100% - 320px)`, `pWvJNd` / `ilZyRc` stayed at `708px` (`flex: 0 0 auto` + inner `mZJni` `max-width: 708px`), while the fixed bottom composer dock (`y4VEUd`) uses a 5-track grid (`84px 604px 60px 260px 20px`) with `t0ITR` capped at `728px` (`mr: -20px`). Filters out empty `w: 0` spacer siblings before stamping `data-wf-rhs-wide`, applies `width: 100%; max-width: 100%; flex: 1 1 0%; min-width: 0` plus `> div { max-width: 100% }` (gated on `[data-wf-has-rhs="1"]` as of `v0.1.2`), and widens the fixed 5-track composer dock (`grid-column: 2 / -2; width: 100%; margin-right: 0`) only while `[data-container-id="rhs-col"]` is present so new-thread views remain untouched.
+  - `v0.1.2` short-circuits `tagComposerDock()` when the active plate is already inside `[data-wf-rhs-dock="1"]`, eliminating redundant `getComputedStyle()` ancestor walks during streaming.
   - Shares `window.__wfStatusBar` cleanly with `uai-ai-chat-enter-guard.user.js` regardless of script load order, with full standalone fallback if installed alone.
   - Persists state in `localStorage` under `wf:search-ai:hide-rhs` (default `true` = hidden).
 
-## Companion Project: `scripts/uai-ai-chat-navigator.user.js` (v0.1.2)
+## Companion Project: UAI AI Chat Navigator (Minimap) — `scripts/uai-ai-chat-navigator.user.js` (v0.1.3)
 
 - **Objective:** Replicate Google AI Studio's proportional right-edge minimap scrollbar (`ms-items-scrollbar` style) for Gemini and Google Search AI Mode with zero mutations to Angular or Wiz DOM trees.
 - **Implementation Notes:**
   - **Adapters:**
-    - `GeminiAdapter`: scrolls `infinite-scroller[data-test-id="chat-history-container"]`, discovers turns via `user-query` (and sibling `model-response` for `h2`/`h3` section headings), aligns the rail to the scroller's right edge so Canvas / side panels stay unobstructed, and enables the separate `all:off` / `all:loading...` / `all:on` history-hydration toggle pill.
+    - `GeminiAdapter`: scrolls `infinite-scroller[data-test-id="chat-history-container"]`, discovers turns via `user-query` (and sibling `model-response` for `h2`/`h3` section headings), aligns the rail to the scroller's right edge so Canvas / side panels stay unobstructed, matches `enter-guard`'s `.input-glow-anchor` status-bar mount fallback, and enables the separate `all:off` / `all:loading...` / `all:on` history-hydration toggle pill.
     - `SearchAiModeAdapter`: scrolls `window`, discovers turns via `div[data-scope-id="turn"]`, strips the `"AI Mode reply for "` prefix from the turn heading for previews, skips `/^You sent:/i` alongside `/^AI Mode reply/i` in `extractSearchAiSections()`, excludes `[data-container-id="rhs-col"]`, and offsets the rail (`top: 132px`, `z-index: 2000`) clear of the sticky Search header.
   - **Scroll Hot-Path Discipline:** Turn offsets are measured in a single batched read pass on debounced mutations, `ResizeObserver`, and `data-wf-hide-rhs` attribute changes; the passive `scroll` listener only updates the viewport handle, active capsule, and rail footer `N/M` counter from cached offsets inside `requestAnimationFrame` (and dismisses any open hover popover on scroll).
-  - **UX & Shared Status Bar:** Includes top/bottom jump chevrons, a compact `N/M` rail footer counter (`28px` rail width, popover `right: 34px`), click-and-drag handle scrubbing, click-to-jump track, and a left-popping hover popover listing `#N/M` + turn preview plus up to 12 clickable `h2`/`h3` section links. Registers a conditional `nav:on` / `nav:off` pill plus a Gemini-only `all:off` / `all:on` toggle pill (persisted under `wf:chat-nav:load-all`, default `false`) in `window.__wfStatusBar` whenever `>= 2` turns exist.
+  - **History Hydration (`v0.1.3`):** Persisted `all:on` (`wf:chat-nav:load-all`, default `false`) now auto-hydrates on load and SPA thread switches (once per `pathname + search`), cancels any in-flight hydration if the route changes, and restores reading position by distance-from-bottom (`scrollHeight - scrollTop`) rather than raw `scrollTop` so prepended turns don't displace the viewport.
+  - **UX & Shared Status Bar:** Includes top/bottom jump chevrons, a compact `N/M` rail footer counter (`28px` rail width, popover `right: 34px`), click-and-drag handle scrubbing, click-to-jump track, and a left-popping hover popover listing `#N/M` + turn preview plus up to 12 clickable `h2`/`h3` section links. Registers a conditional `nav:on` / `nav:off` pill plus the Gemini-only `all:off` / `all:loading...` / `all:on` toggle pill in `window.__wfStatusBar` whenever `>= 2` turns exist.

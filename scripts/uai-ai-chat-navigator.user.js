@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         UAI AI Chat Navigator
+// @name         UAI AI Chat Navigator (Minimap)
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.2
+// @version      0.1.3
 // @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, intra-turn section navigation, and full-history loading toggle for Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
@@ -26,7 +26,7 @@
   // Pillar 1: Constants, Layout & Shadow DOM Styles
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.1.2',
+    VERSION: '0.1.3',
     SCRIPT_KEY: '__wfChatNavigator',
     STATUS_BAR_KEY: '__wfStatusBar',
     STATUS_HOST_ID: 'wf-status-bar-host',
@@ -134,15 +134,15 @@
 
   const COPY = Object.freeze({
     ON_LABEL: 'nav:on',
-    ON_TITLE: 'Chat navigator rail visible — click to hide',
+    ON_TITLE: 'Chat navigator minimap visible — click to hide',
     OFF_LABEL: 'nav:off',
-    OFF_TITLE: 'Chat navigator rail hidden — click to show',
+    OFF_TITLE: 'Chat navigator minimap hidden — click to show',
     ALL_OFF_LABEL: 'all:off',
-    ALL_OFF_TITLE: 'Showing recent turns — click to load and display full conversation',
+    ALL_OFF_TITLE: 'Lazy history (Gemini default) — click to load full conversation automatically',
     ALL_BUSY_LABEL: 'all:loading...',
-    ALL_BUSY_TITLE: 'Loading earlier turns — click to cancel and return to recent turns',
+    ALL_BUSY_TITLE: 'Loading earlier turns — click to cancel',
     ALL_ON_LABEL: 'all:on',
-    ALL_ON_TITLE: 'Full conversation loaded — click to return to recent turns',
+    ALL_ON_TITLE: 'Auto-load full conversation enabled — click to return to lazy loading on future chats',
     TOP_TITLE: 'Jump to top',
     BOTTOM_TITLE: 'Jump to bottom',
   });
@@ -744,6 +744,8 @@
       const container = document.querySelector('input-container');
       if (Dom.isLayoutBox(container)) return { parent: container, mode: MOUNT_MODE.FLOW };
       const inputArea = document.querySelector('input-area-v2');
+      const inputAnchor = inputArea?.closest('.input-glow-anchor');
+      if (Dom.isLayoutBox(inputAnchor)) return { parent: inputAnchor, mode: MOUNT_MODE.FLOW };
       if (Dom.isLayoutBox(inputArea)) return { parent: inputArea, mode: MOUNT_MODE.FLOW };
       return null;
     },
@@ -904,14 +906,31 @@
   let scrollRaf = null;
   let popoverHideTimer = null;
   let railEls = null;
+  let lastRouteKey = '';
+  let hydratedRouteKey = null;
   let hydrateTimer = null;
   let hydrateSteps = 0;
   let lastHydrateCount = -1;
   let lastHydrateHeight = -1;
   let hydrateIdleMs = 0;
-  let savedScrollTop = null;
+  let savedDistFromBottom = null;
 
-  function stopHydration(resetFlag = false) {
+  function getRouteKey() {
+    return `${location.pathname}${location.search}`;
+  }
+
+  function restoreHydrationScroll(targetScroller) {
+    if (savedDistFromBottom === null) return;
+    const dist = savedDistFromBottom;
+    savedDistFromBottom = null;
+    if (targetScroller instanceof HTMLElement && targetScroller.isConnected) {
+      const maxScroll = Math.max(0, targetScroller.scrollHeight - targetScroller.clientHeight);
+      const targetTop = Math.max(0, Math.min(maxScroll, targetScroller.scrollHeight - dist));
+      targetScroller.scrollTo({ top: targetTop, behavior: 'instant' });
+    }
+  }
+
+  function stopHydration(resetFlag = false, restoreScroll = false) {
     if (hydrateTimer !== null) {
       clearTimeout(hydrateTimer);
       hydrateTimer = null;
@@ -921,15 +940,21 @@
     lastHydrateHeight = -1;
     hydrateIdleMs = 0;
     if (resetFlag) state.hydrating = false;
+    if (restoreScroll) {
+      restoreHydrationScroll(scroller);
+    } else {
+      savedDistFromBottom = null;
+    }
   }
 
   function scheduleHydrationStep() {
     if (!state.hydrating || !adapter.supportsHistoryHydration) {
-      stopHydration(true);
+      stopHydration(true, false);
       return;
     }
-    if (!(scroller instanceof HTMLElement) || !scroller.isConnected) {
-      stopHydration(true);
+    const routeKey = getRouteKey();
+    if (routeKey !== lastRouteKey || !(scroller instanceof HTMLElement) || !scroller.isConnected) {
+      stopHydration(true, false);
       renderAllPill(false);
       return;
     }
@@ -946,12 +971,8 @@
 
     hydrateSteps += 1;
     if (hydrateIdleMs >= TIMING.LOAD_ALL_SETTLE_MS || hydrateSteps >= TIMING.LOAD_ALL_MAX_STEPS) {
-      stopHydration(true);
-      if (savedScrollTop !== null) {
-        const targetTop = Math.min(savedScrollTop, Math.max(0, scroller.scrollHeight - scroller.clientHeight));
-        savedScrollTop = null;
-        scroller.scrollTo({ top: targetTop, behavior: 'instant' });
-      }
+      hydratedRouteKey = routeKey;
+      stopHydration(true, true);
       sync();
       return;
     }
@@ -962,12 +983,14 @@
     hydrateTimer = setTimeout(scheduleHydrationStep, TIMING.LOAD_ALL_STEP_MS);
   }
 
-  function startHydration() {
+  function startHydration(routeKey = getRouteKey()) {
     if (!adapter.supportsHistoryHydration) return;
     const currentScroller = adapter.getScroller();
     if (!(currentScroller instanceof HTMLElement) || !currentScroller.isConnected) return;
-    stopHydration(false);
-    savedScrollTop = currentScroller.scrollTop;
+    stopHydration(false, false);
+    scroller = currentScroller;
+    lastRouteKey = routeKey;
+    savedDistFromBottom = Math.max(0, currentScroller.scrollHeight - currentScroller.scrollTop);
     state.hydrating = true;
     lastHydrateCount = adapter.getTurns(currentScroller).length;
     lastHydrateHeight = currentScroller.scrollHeight;
@@ -1372,7 +1395,7 @@
 
   function onAllPillToggle() {
     if (state.hydrating) {
-      stopHydration(true);
+      stopHydration(true, true);
       state.loadAll = false;
       Storage.writeBool(META.ALL_STORAGE_KEY, false);
       renderAllPill(true);
@@ -1381,9 +1404,10 @@
     state.loadAll = !state.loadAll;
     Storage.writeBool(META.ALL_STORAGE_KEY, state.loadAll);
     if (state.loadAll) {
+      hydratedRouteKey = null;
       startHydration();
     } else {
-      stopHydration(true);
+      stopHydration(true, false);
       renderAllPill(true);
     }
   }
@@ -1429,8 +1453,16 @@
 
   function sync() {
     if (!document.body) return;
+    const routeKey = getRouteKey();
+    if (routeKey !== lastRouteKey) {
+      lastRouteKey = routeKey;
+      hydratedRouteKey = null;
+      if (state.hydrating) stopHydration(true, false);
+    }
+
     if (!adapter.isChatRoute()) {
-      stopHydration(true);
+      stopHydration(true, false);
+      hydratedRouteKey = null;
       bindScrollTarget(null);
       state.turns = [];
       state.metrics = [];
@@ -1443,6 +1475,16 @@
     scroller = nextScroller;
     const turns = nextScroller ? adapter.getTurns(nextScroller) : [];
     const hasEnoughTurns = turns.length >= LAYOUT.MIN_TURNS;
+
+    if (
+      adapter.supportsHistoryHydration &&
+      state.loadAll &&
+      hasEnoughTurns &&
+      !state.hydrating &&
+      hydratedRouteKey !== routeKey
+    ) {
+      startHydration(routeKey);
+    }
 
     renderPill(hasEnoughTurns);
 
