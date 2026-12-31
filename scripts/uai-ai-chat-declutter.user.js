@@ -1,8 +1,9 @@
 // ==UserScript==
 // @name         UAI AI Chat Declutter
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.2
-// @description  Declutters AI chat interfaces by removing visual noise and reclaiming reading width (currently hides Google Search AI Mode's right-hand sources column by default, expands the center lane and active composer dock, and adds a toggle pill).
+// @version      0.1.3
+// @description  Declutters AI chat interfaces: hides Google Search AI Mode's RHS rail by default (expanding reading lane & composer dock) and enforces collapse-by-default for collapsible elements (starting with Gemini inline Canvas previews).
+// @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
 // @match        https://www.google.com/aimode*
 // @match        https://google.com/search*
@@ -22,7 +23,7 @@
   if (window !== window.top) return;
 
   const META = Object.freeze({
-    VERSION: '0.1.2',
+    VERSION: '0.1.3',
     SCRIPT_KEY: '__wfSearchAiRhsToggle',
     STATUS_BAR_KEY: '__wfStatusBar',
     HOST_ID: 'wf-status-bar-host',
@@ -39,15 +40,119 @@
 
   if (window[META.SCRIPT_KEY]) return;
 
-  const SEL = Object.freeze({
-    rhsCol: '[data-container-id="rhs-col"]',
-    untaggedRhsCol: '[data-container-id="rhs-col"]:not([data-wf-rhs-tagged])',
-    sendBtn: 'button[data-xid="input-plate-send-button"]',
-  });
+  const IS_GEMINI = location.hostname === 'gemini.google.com';
+  const IS_SEARCH_AI_HOST = /^(?:www\.)?google\.com$/.test(location.hostname) &&
+    (location.pathname === '/search' || location.pathname.startsWith('/aimode'));
+
+  if (!IS_GEMINI && !IS_SEARCH_AI_HOST) return;
 
   const TIMING = Object.freeze({
     OBSERVER_DEBOUNCE_MS: 250,
     LONG_PRESS_MS: 600,
+  });
+
+  // =========================================================================
+  // Branch A: Gemini — Collapse-by-Default Doctrine
+  // Rule: Anything collapsible starts collapsed by default; manual re-opens
+  // are respected via per-host WeakSet tracking + trusted click detection.
+  // =========================================================================
+  if (IS_GEMINI) {
+    const GEMINI_ROUTE_RE = /^(?:\/u\/\d+)?(?:\/(?:app|notebook|students|scheduled)(?:\/.*)?|\/)?$/;
+
+    const GEMINI_COLLAPSE_RULES = Object.freeze([
+      Object.freeze({
+        id: 'inline-canvas-preview',
+        hostSelector: 'immersive-entry-chip',
+        expandedSelector: 'inline-preview',
+        busySelector: '[aria-busy="true"]',
+        closeSelector: 'gem-icon-button[fonticonname="close"] button, button[aria-label="Close"]',
+      }),
+    ]);
+
+    const handledHosts = new WeakSet();
+    const state = {
+      site: 'gemini',
+      collapsedCount: 0,
+    };
+
+    function isEditable(el) {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName;
+      return tag === 'TEXTAREA' || tag === 'INPUT' || el.isContentEditable;
+    }
+
+    function collapseExpandedElements() {
+      if (!document.body || !GEMINI_ROUTE_RE.test(location.pathname)) return;
+      for (const rule of GEMINI_COLLAPSE_RULES) {
+        const hosts = document.querySelectorAll(rule.hostSelector);
+        for (const host of hosts) {
+          if (!(host instanceof HTMLElement) || handledHosts.has(host)) continue;
+          const expanded = host.querySelector(rule.expandedSelector);
+          if (!(expanded instanceof HTMLElement)) continue;
+          if (rule.busySelector && expanded.querySelector(rule.busySelector)) continue;
+          const closeBtn = expanded.querySelector(rule.closeSelector);
+          if (!(closeBtn instanceof HTMLButtonElement)) continue;
+          if (closeBtn.disabled || closeBtn.getAttribute('aria-disabled') === 'true') continue;
+
+          const prevFocus = isEditable(document.activeElement) ? document.activeElement : null;
+          handledHosts.add(host);
+          closeBtn.click();
+          state.collapsedCount += 1;
+          if (prevFocus && prevFocus.isConnected && document.activeElement !== prevFocus) {
+            try { prevFocus.focus({ preventScroll: true }); } catch { /* ignore */ }
+          }
+        }
+      }
+    }
+
+    function bootGemini() {
+      // Never re-collapse a host the user explicitly clicked (e.g., clicking "Open").
+      document.addEventListener('click', (ev) => {
+        if (!ev.isTrusted || !(ev.target instanceof Element)) return;
+        for (const rule of GEMINI_COLLAPSE_RULES) {
+          const host = ev.target.closest(rule.hostSelector);
+          if (host) handledHosts.add(host);
+        }
+      }, { capture: true, passive: true });
+
+      let timer = null;
+      const scheduleSync = () => {
+        clearTimeout(timer);
+        timer = setTimeout(collapseExpandedElements, TIMING.OBSERVER_DEBOUNCE_MS);
+      };
+
+      const observer = new MutationObserver(scheduleSync);
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['aria-busy'],
+      });
+      window.addEventListener('popstate', scheduleSync);
+      collapseExpandedElements();
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', bootGemini, { once: true });
+    } else {
+      bootGemini();
+    }
+
+    window[META.SCRIPT_KEY] = Object.freeze({
+      version: META.VERSION,
+      state,
+      sync: collapseExpandedElements,
+    });
+    return;
+  }
+
+  // =========================================================================
+  // Branch B: Google Search AI Mode — RHS Rail Toggle & Full-Width Lane
+  // =========================================================================
+  const SEL = Object.freeze({
+    rhsCol: '[data-container-id="rhs-col"]',
+    untaggedRhsCol: '[data-container-id="rhs-col"]:not([data-wf-rhs-tagged])',
+    sendBtn: 'button[data-xid="input-plate-send-button"]',
   });
 
   const LAYOUT = Object.freeze({
@@ -450,6 +555,7 @@
   }
 
   const state = {
+    site: 'search-ai-mode',
     hidden: readBool(META.STORAGE_KEY, true),
   };
 

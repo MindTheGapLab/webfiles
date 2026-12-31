@@ -33,10 +33,10 @@ All three core `uai-ai-chat-*` scripts share one Shadow DOM pill bar without ext
 | Script | Global Key | Pill ID(s) | `localStorage` Key(s) & Default | Root / DOM Attrs or Hosts |
 | :--- | :--- | :--- | :--- | :--- |
 | `uai-ai-chat-enter-guard.user.js` | `__wfEnterGuard` | `enter-guard` | `wf:enter-guard:enabled` (`true`), `wf:enter-guard:debug` (`false`) | `#wf-status-bar-host`, `#wf-enter-guard-debug-host` |
-| `uai-ai-chat-declutter.user.js` | `__wfSearchAiRhsToggle` | `rhs-toggle` | `wf:search-ai:hide-rhs` (`true`) | `html[data-wf-hide-rhs]`, `html[data-wf-has-rhs]`, `data-wf-rhs-wrap` / `wide` / `dock` |
-| `uai-ai-chat-navigator.user.js` | `__wfChatNavigator` | `chat-nav`, `chat-nav-all` | `wf:chat-nav:enabled` (`true`), `wf:chat-nav:load-all` (`false`) | `#wf-chat-nav-host` |
+| `uai-ai-chat-declutter.user.js` | `__wfSearchAiRhsToggle` | `rhs-toggle` (Search AI Mode only) | `wf:search-ai:hide-rhs` (`true`) | `html[data-wf-hide-rhs]`, `html[data-wf-has-rhs]`, `data-wf-rhs-wrap` / `wide` / `dock` |
+| `uai-ai-chat-navigator.user.js` | `__wfChatNavigator` | `chat-nav`, `chat-nav-all` | `wf:chat-nav:enabled` (`true`) | `#wf-chat-nav-host` |
 
-- **Load-order caveat:** `window.__wfStatusBar.setMountResolver()` keeps the first registered resolver. All three scripts now share `getMountInfo()` parity and `.input-glow-anchor` (Gemini) / `BELOW_OVERLAY` plate (Search AI Mode) mount targets so initialization order doesn't break Debug HUD inspection or anchor placement.
+- **Load-order caveat:** `window.__wfStatusBar.setMountResolver()` keeps the first registered resolver. All three scripts share `getMountInfo()` parity and `.input-glow-anchor` (Gemini) / `BELOW_OVERLAY` plate (Search AI Mode) mount targets. On Gemini, `uai-ai-chat-declutter.user.js` runs silently without touching `window.__wfStatusBar`, keeping resolver ownership strictly with `enter-guard` / `navigator`.
 - **Standalone fallback:** Every script embeds the same `getOrCreateStatusBar()` helper so any single file can be installed alone.
 
 ## Active Project: UAI AI Chat Enter Key Guard — `scripts/uai-ai-chat-enter-guard.user.js` (v0.3.1)
@@ -67,53 +67,42 @@ All three core `uai-ai-chat-*` scripts share one Shadow DOM pill bar without ext
   - **No URL hash triggers:** `#wf-debug=1` / `#wf-debug=0` was removed in `v0.2.6`; keep debug toggling strictly on the pill (right-click or long-press) and HUD **Off** button.
   - **Status (`v0.3.1`):** Verified across Crest (Violentmonkey) and Safari (wBlock). Resets `state.composerSeen = false` when leaving a chat route to prevent stale latched pills on non-chat/interstitial screens. Mobile iOS edge cases remain deprioritized.
 
-## Companion Project: UAI AI Chat Declutter — `scripts/uai-ai-chat-declutter.user.js` (v0.1.2)
+## Companion Project: UAI AI Chat Declutter — `scripts/uai-ai-chat-declutter.user.js` (v0.1.3)
 
-- **Objective:** General AI chat HUD/chrome declutterer. Currently hides Google Search AI Mode's `320px` right-hand sources rail (`[data-container-id="rhs-col"]`) by default without deleting DOM nodes, expands the center response/header lanes and active composer dock to full width (`924px`), and exposes a one-click `rhs:off` / `rhs:on` toggle pill in `#wf-status-bar-host` whenever an RHS rail exists.
-- **Implementation Notes:**
+- **Core Doctrine ("So Spoke The Declutter"):** **What is collapsible starts collapsed by default.** New UI noise (expanded previews, thinking panels, tall code blocks, completed turns) belongs in this script rather than `navigator`, implemented non-destructively (clicking native framework collapse controls or using pure `data-wf-*` attribute + CSS rules without injecting foreign sibling DOM nodes into Angular/Wiz trees) while always honoring manual user re-opens.
+- **Gemini (`v0.1.3`, silent rule engine):**
+  - Scoped to allowlisted Gemini chat routes (`GEMINI_ROUTE_RE`); does not touch `#wf-status-bar-host` or Search AI Mode root attributes.
+  - Uses a `GEMINI_COLLAPSE_RULES` registry, starting with `inline-canvas-preview` (`immersive-entry-chip` -> `inline-preview` -> native `gem-icon-button[fonticonname="close"] button` / `button[aria-label="Close"]`) so Angular itself swaps expanded previews down to compact `gem-processing-card` (`Open` button).
+  - Tracks handled/user-clicked hosts in a `WeakSet` (`handledHosts`) plus a capture-phase trusted `click` listener so manually opened cards stay open. Skips actively streaming previews (`[aria-busy="true"]`) and observes `aria-busy` attribute flips so cards fold cleanly once streaming ends, preserving composer focus (`preventScroll: true`) if the user is typing.
+- **Google Search AI Mode (`v0.1.2`+, RHS rail & full-width lane):**
+  - Hides `[data-container-id="rhs-col"]` by default without deleting DOM nodes, expands the center response/header lanes and active composer dock to full width (`924px`), and exposes a one-click `rhs:off` / `rhs:on` toggle pill in `#wf-status-bar-host` whenever an RHS rail exists.
   - Uses pure attribute selectors (`html[data-wf-hide-rhs="1"]` + `data-wf-has-rhs="1"` + `data-wf-rhs-wrap` / `data-wf-rhs-wide` / `data-wf-rhs-dock` stamped in a read-then-write pass) instead of `:has()` chains so streaming mutations stay fast on long chats.
-  - **Secondary `708px` cap & 5-track dock grid:** Even after lifting `calc(100% - 320px)`, `pWvJNd` / `ilZyRc` stayed at `708px` (`flex: 0 0 auto` + inner `mZJni` `max-width: 708px`), while the fixed bottom composer dock (`y4VEUd`) uses a 5-track grid (`84px 604px 60px 260px 20px`) with `t0ITR` capped at `728px` (`mr: -20px`). Filters out empty `w: 0` spacer siblings before stamping `data-wf-rhs-wide`, applies `width: 100%; max-width: 100%; flex: 1 1 0%; min-width: 0` plus `> div { max-width: 100% }` (gated on `[data-wf-has-rhs="1"]` as of `v0.1.2`), and widens the fixed 5-track composer dock (`grid-column: 2 / -2; width: 100%; margin-right: 0`) only while `[data-container-id="rhs-col"]` is present so new-thread views remain untouched.
-  - `v0.1.2` short-circuits `tagComposerDock()` when `plate.closest('[data-wf-rhs-dock="1"]')` already matches, avoiding redundant `getComputedStyle()` ancestor walks during streaming.
+  - **Secondary `708px` cap & 5-track dock grid:** Filters out empty `w: 0` spacer siblings before stamping `data-wf-rhs-wide`, applies `width: 100%; max-width: 100%; flex: 1 1 0%; min-width: 0` plus `> div { max-width: 100% }` (gated on `[data-wf-has-rhs="1"]`), and widens the fixed 5-track composer dock (`grid-column: 2 / -2; width: 100%; margin-right: 0`) only while `[data-container-id="rhs-col"]` is present so new-thread views remain untouched. `tagComposerDock()` short-circuits when `plate.closest('[data-wf-rhs-dock="1"]')` already matches.
   - Persists state in `localStorage` under `wf:search-ai:hide-rhs` (default `true` = hidden).
 
-## Companion Project: UAI AI Chat Navigator (Minimap) — `scripts/uai-ai-chat-navigator.user.js` (v0.1.3)
+## Companion Project: UAI AI Chat Navigator (Minimap) — `scripts/uai-ai-chat-navigator.user.js` (v0.1.4)
 
 - **Objective:** Replicate Google AI Studio's proportional right-edge minimap scrollbar (`ms-items-scrollbar` style) for Gemini and Google Search AI Mode with zero mutations to Angular or Wiz DOM trees.
 - **Implementation Notes:**
   - **Adapters:**
-    - `GeminiAdapter`: scrolls `infinite-scroller[data-test-id="chat-history-container"]`, discovers turns via `user-query` (and sibling `model-response` for `h2`/`h3` section headings), aligns the rail to the scroller's right edge so Canvas / side panels stay unobstructed, matches `enter-guard`'s `.input-glow-anchor` status-bar mount fallback, and enables the separate `all:off` / `all:loading...` / `all:on` history-hydration toggle pill.
-    - `SearchAiModeAdapter`: scrolls `window`, discovers turns via `div[data-scope-id="turn"]`, strips the `"AI Mode reply for "` prefix from the turn heading for previews, skips `/^You sent:/i` alongside `/^AI Mode reply/i` in `extractSearchAiSections()`, excludes `[data-container-id="rhs-col"]`, and offsets the rail (`top: 132px`, `z-index: 2000`) clear of the sticky Search header.
-  - **Scroll Hot-Path Discipline:** Turn offsets are measured in a single batched read pass on debounced mutations, `ResizeObserver`, and `data-wf-hide-rhs` attribute changes; the passive `scroll` listener only updates the viewport handle, active capsule, and rail footer `N/M` counter from cached offsets inside `requestAnimationFrame` (and dismisses any open hover popover on scroll).
-  - **History Hydration (`v0.1.3`):** Persisted `all:on` (`wf:chat-nav:load-all`, default `false`) auto-hydrates on load and SPA thread switches (once per `pathname + search`), cancels any in-flight hydration if the route changes, and restores reading position by distance-from-bottom (`scrollHeight - scrollTop`) rather than raw `scrollTop` so prepended turns don't displace the viewport.
-  - **UX & Shared Status Bar:** Top/bottom jump chevrons, compact `N/M` rail footer counter (`28px` rail width, popover `right: 34px`), click-and-drag handle scrubbing, click-to-jump track, and left-popping hover popover listing `#N/M` + turn preview plus up to 12 clickable `h2`/`h3` section links. Registers conditional `nav:on` / `nav:off` plus Gemini-only `all:off` / `all:loading...` / `all:on` pills whenever `>= 2` turns exist.
+    - `GeminiAdapter`: scrolls `infinite-scroller[data-test-id="chat-history-container"]`, discovers turns via `user-query` (and sibling `model-response` for `h2`/`h3` section headings), aligns the rail to the scroller's right edge with scrollbar-aware horizontal inset (`Math.max(18, (scroller.offsetWidth - scroller.clientWidth) + 14)`) so always-on macOS/Crest scrollbars keep a separate touchpad lane, matches `enter-guard`'s `.input-glow-anchor` status-bar mount fallback, and enables the one-shot history trigger pill.
+    - `SearchAiModeAdapter`: scrolls `window`, discovers turns via `div[data-scope-id="turn"]`, strips the `"AI Mode reply for "` prefix from the turn heading for previews, skips `/^You sent:/i` alongside `/^AI Mode reply/i` in `extractSearchAiSections()`, excludes `[data-container-id="rhs-col"]`, and offsets the rail (`top: 132px`, `z-index: 2000`, scrollbar-aware right inset) clear of the sticky Search header and native scrollbar.
+  - **Scroll Hot-Path & Active-Turn Discipline (`v0.1.4`):** Turn offsets are measured in a single batched read pass on debounced mutations, `ResizeObserver`, and `data-wf-hide-rhs` attribute changes; the passive `scroll` listener only updates the viewport handle, active capsule, and rail footer `N/M` counter from cached offsets inside `requestAnimationFrame` (dismissing open hover popovers on scroll). Snaps `active` to `turns.length - 1` within `4px` of `maxScroll` (and `0` within `4px` of top) so short final turns never stick on `N-1/N`. Dot/popover click handlers resolve elements dynamically via `resolveTurnElement(index)` (falling back to a fresh DOM query if Angular swapped a `user-query` node in place).
+  - **One-Shot History Hydration (`v0.1.4`):** Replaced the persisted `wf:chat-nav:load-all` auto-hydration toggle (which raced Gemini's initial render/scroll-to-bottom on chat open) with a per-route manual trigger (`Load full chat` -> `Loading…` -> `Full chat`, resetting on route change). Captures `savedWasAtBottom` and `savedDistFromBottom` when clicked, steps upward until `1950ms` idle or `40` steps, and restores cleanly to bottom (if started near bottom) or exact distance-from-bottom.
+  - **UX & Hover Popover (`v0.1.4`):** Top/bottom jump chevrons, compact `N/M` rail footer counter (`28px` rail width, popover `right: 34px`), click-and-drag handle scrubbing, click-to-jump track, and opaque `#141417` hover card (`360px` wide, `max-height: 380px`, `240`-char preview clamped to 5 lines, `max-height: 240px` section list with up to 12 clickable `h2`/`h3` links). Registers conditional `Navigator` (green/gray dot) plus Gemini-only `Load full chat` / `Loading…` / `Full chat` pills whenever `>= 2` turns exist.
 
 ## Other Artifacts & Repo Hygiene
 
 - **`scripts/uai-raw-file-saver.user.js` (`0.1.1`):** Active standalone helper; injects a `⬇ Save <filename>` button on `text/plain` inline responses in Safari.
-- **`scripts/uai-search-ai-studio-ux.user.js` (`0.1.2`, Legacy):** Superseded by `uai-ai-chat-navigator.user.js`; previously mismatched `README.md` (`0.1.1`). Queued for retirement/removal.
-- **`styles/uai-search-ai-lite.user.css` (`0.1.3`, Broken):** Previously mismatched `README.md` (`0.1.2`). Contains malformed `domain("://google.com")` and truncated `"https://jsdelivr.net"` `@font-face` URLs. Repair or remove before recommending install.
+- **`scripts/uai-search-ai-studio-ux.user.js` (`0.1.2`, Legacy):** Superseded by `uai-ai-chat-navigator.user.js` and `uai-ai-chat-declutter.user.js`; mutates framework DOM with `el.before(bar)`. Queued for retirement/removal.
+- **`styles/uai-search-ai-lite.user.css` (`0.1.3`, Broken):** Contains malformed `domain("://google.com")` and truncated `"https://jsdelivr.net"` `@font-face` URLs. Repair or remove before recommending install.
 
-## Pending Queue & Unshipped Delta (Post-`197094c`, 2026-12-31)
+## Pending Queue
 
-### 1. `uai-ai-chat-navigator.user.js` **v0.1.4** (Next Up)
-
-- **Hover balloon sizing & readability:**
-  - `LAYOUT.MAX_PREVIEW_CHARS`: `92` -> `240`
-  - `.popover`: `width: 276px` -> `360px`, `max-height: 280px` -> `380px`, `background: rgba(20, 20, 23, 0.96)` -> `#141417` (opaque to prevent page-text bleed-through / Dark Reader translucency)
-  - `.pop-title`: `-webkit-line-clamp: 2` -> `5`
-  - `.pop-sections`: `max-height: 196px` -> `240px`
-- **Pill labels:**
-  - `nav:on` / `nav:off` -> `Navigator` (status dot communicates on/off state)
-  - History pill UX decision pending: `Full chat` / `Recent` (persisted toggle, `Loading…` while stepping) vs. one-shot "Load full chat" action. Note why `all:off` confused users on a 26-turn thread: the pill reports the `wf:chat-nav:load-all` preference flag, not whether the DOM already contains the full chat.
-- **Click & active-turn bug fixes (observed at turn 26):**
-  1. Resolve `state.turns[i]?.el` dynamically inside dot and popover click handlers instead of closing over `turn.el` — `sync()` skips rebuilding dots when count/preview match, so Angular in-place swaps leave stale detached nodes and `scrollToElement()` silently returns on `!el.isConnected`.
-  2. In `updateScrollUI()`, snap `active` to `state.turns.length - 1` when `m.scrollTop >= maxScroll - 4` (and `0` near top) so short final turns starting inside the bottom ~68% of the viewport don't stay stuck on `N-1/N` under `ACTIVE_VIEWPORT_RATIO: 0.32`.
-
-### 2. Later Queue
-
+- Add new collapsible targets to `uai-ai-chat-declutter.user.js` as encountered (following the "collapsible starts collapsed" doctrine).
 - Optional neutral external code review (Carbon agent) covering `uai-ai-chat-enter-guard.user.js`, `uai-ai-chat-declutter.user.js`, and `uai-ai-chat-navigator.user.js`.
-- Repo hygiene: retire `scripts/uai-search-ai-studio-ux.user.js` and fix/remove `styles/uai-search-ai-lite.user.css`.
-- Optional (only if long-chat lag returns): standalone attribute-driven turn folding (`data-wf-folded="1"` + CSS `display: none` on completed replies `1..N-2`, prompts visible, `fold:on`/`fold:off` pill, auto-unfold on navigator click).
+- Repo hygiene: delete legacy `scripts/uai-search-ai-studio-ux.user.js` locally (`git rm`) and fix/remove `styles/uai-search-ai-lite.user.css`.
+- Optional (only if long-chat lag returns): non-destructive attribute-driven turn folding inside `uai-ai-chat-declutter.user.js` (`data-wf-folded="1"` + CSS `display: none` on completed replies `1..N-2`, prompts visible, auto-unfold on navigator click).
 
 ## Recent Commit Lineage (`main`)
 
@@ -125,6 +114,7 @@ All three core `uai-ai-chat-*` scripts share one Shadow DOM pill bar without ext
 - `24b2b79` — Atomic local `git mv` prefix rename (`uai-*` files, `UAI ` `@name`s; comments intact)
 - `06fec2a` — Atomic local `git mv` rename (`uai-search-ai-rhs-toggle` -> `uai-ai-chat-declutter`)
 - `197094c` — Titles/URLs aligned (`0.3.1` / `0.1.2` / `0.1.3`) + hydration route/distance-from-bottom fixes, `tagComposerDock()` short-circuit, `composerSeen` route reset
+- `16f5b41` — Navigator `0.1.4` (one-shot history trigger, wider opaque `#141417` popover, scrollbar-aware inset, `Navigator` pill rename, dynamic turn-click & top/bottom snap fixes)
 
 ## Agent Workflow & Token Hygiene
 
