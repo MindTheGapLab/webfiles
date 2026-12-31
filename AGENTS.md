@@ -25,7 +25,7 @@ Repository guidelines for AI coding agents and maintainers working on userstyles
 5. **Required Metadata Headers:** Every `.user.css` and `.user.js` file must declare `@author`, `@homepageURL`, `@updateURL`, and `@downloadURL`.
 6. **Trusted Types Safety on Google Properties:** Never use `innerHTML` or string-evaluated injection on `google.com` / `gemini.google.com`. Build all UI with `document.createElement`, `textContent`, and `append`.
 
-## Active Project: `scripts/ai-chat-enter-guard.user.js` (v0.3.0)
+## Active Project: `scripts/uai-ai-chat-enter-guard.user.js` (v0.3.0)
 
 ### What, Why, Where, How
 
@@ -58,16 +58,16 @@ Repository guidelines for AI coding agents and maintainers working on userstyles
 - **Deferred #1 — Logged-out Gemini splash pill (low priority):** Signed-out Gemini interstitial screens can still show the pill if `composerSeen` was previously latched.
 - **Deferred #2 — Mobile iOS edge cases:** Orion iOS Violentmonkey instability and Safari hydrated-thread pill collapse remain deprioritized while using native iOS apps on phone.
 
-## Companion Project: `scripts/search-ai-rhs-toggle.user.js` (v0.1.1)
+## Companion Project: `scripts/uai-search-ai-rhs-toggle.user.js` (v0.1.1)
 
 - **Objective:** Hide Google Search AI Mode's `320px` right-hand sources rail (`[data-container-id="rhs-col"]`) by default without deleting DOM nodes, expand the center response/header lanes and active composer dock to full width (`924px`), and expose a one-click `rhs:off` / `rhs:on` toggle pill in the shared `#wf-status-bar-host` Shadow DOM bar whenever an RHS rail exists.
 - **Implementation Notes:**
   - Uses pure attribute selectors (`html[data-wf-hide-rhs="1"]` + `data-wf-has-rhs="1"` + `data-wf-rhs-wrap` / `data-wf-rhs-wide` / `data-wf-rhs-dock` stamped in a read-then-write pass) instead of `:has()` chains so streaming mutations stay fast on long chats.
   - **Secondary `708px` cap & 5-track dock grid:** Even after lifting `calc(100% - 320px)`, `pWvJNd` / `ilZyRc` stayed at `708px` (`flex: 0 0 auto` + inner `mZJni` `max-width: 708px`), while the fixed bottom composer dock (`y4VEUd`) uses a 5-track grid (`84px 604px 60px 260px 20px`) with `t0ITR` capped at `728px` (`mr: -20px`). `v0.1.1` filters out empty `w: 0` spacer siblings before stamping `data-wf-rhs-wide`, applies `width: 100%; max-width: 100%; flex: 1 1 0%; min-width: 0` plus `> div { max-width: 100% }`, and widens the fixed 5-track composer dock (`grid-column: 2 / -2; width: 100%; margin-right: 0`) only while `[data-container-id="rhs-col"]` is present so new-thread views remain untouched.
-  - Shares `window.__wfStatusBar` cleanly with `ai-chat-enter-guard.user.js` regardless of script load order, with full standalone fallback if installed alone.
+  - Shares `window.__wfStatusBar` cleanly with `uai-ai-chat-enter-guard.user.js` regardless of script load order, with full standalone fallback if installed alone.
   - Persists state in `localStorage` under `wf:search-ai:hide-rhs` (default `true` = hidden).
 
-## Companion Project: `scripts/ai-chat-navigator.user.js` (v0.1.2)
+## Companion Project: `scripts/uai-ai-chat-navigator.user.js` (v0.1.2)
 
 - **Objective:** Replicate Google AI Studio's proportional right-edge minimap scrollbar (`ms-items-scrollbar` style) for Gemini and Google Search AI Mode with zero mutations to Angular or Wiz DOM trees.
 - **Implementation Notes:**

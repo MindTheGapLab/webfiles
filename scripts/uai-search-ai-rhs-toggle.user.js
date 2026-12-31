@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         Search AI Mode — RHS Toggle
+// @name         UAI Search AI Mode — RHS Toggle
 // @namespace    MindTheGapLab.webfiles
 // @version      0.1.1
 // @description  Hides Google Search AI Mode's right-hand sources column by default, expands the center reading lane and active composer dock to full width, and adds a toggle pill to the shared status bar.
@@ -12,8 +12,8 @@
 // @run-at       document-start
 // @author       MindTheGapLab
 // @homepageURL  https://github.com/MindTheGapLab/webfiles
-// @updateURL    https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/search-ai-rhs-toggle.user.js
-// @downloadURL  https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/search-ai-rhs-toggle.user.js
+// @updateURL    https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-search-ai-rhs-toggle.user.js
+// @downloadURL  https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-search-ai-rhs-toggle.user.js
 // ==/UserScript==
 
 (() => {

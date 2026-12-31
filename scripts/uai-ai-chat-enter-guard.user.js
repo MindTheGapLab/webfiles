@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         AI Chat Enter Guard
+// @name         UAI AI Chat Enter Guard
 // @namespace    MindTheGapLab.webfiles
 // @version      0.3.0
 // @description  Makes Enter/Shift+Enter insert a newline, Cmd+Enter (macOS) / Ctrl+Enter send, and blocks stray modified Enter chords on Gemini, Google Search AI Mode, and Gemini Notebook.
@@ -14,8 +14,8 @@
 // @run-at       document-start
 // @author       MindTheGapLab
 // @homepageURL  https://github.com/MindTheGapLab/webfiles
-// @updateURL    https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/ai-chat-enter-guard.user.js
-// @downloadURL  https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/ai-chat-enter-guard.user.js
+// @updateURL    https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-ai-chat-enter-guard.user.js
+// @downloadURL  https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-ai-chat-enter-guard.user.js
 // ==/UserScript==
 
 (() => {

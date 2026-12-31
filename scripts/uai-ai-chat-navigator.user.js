@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         AI Chat Navigator
+// @name         UAI AI Chat Navigator
 // @namespace    MindTheGapLab.webfiles
 // @version      0.1.2
 // @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, intra-turn section navigation, and full-history loading toggle for Gemini and Google Search AI Mode.
@@ -13,8 +13,8 @@
 // @run-at       document-start
 // @author       MindTheGapLab
 // @homepageURL  https://github.com/MindTheGapLab/webfiles
-// @updateURL    https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/ai-chat-navigator.user.js
-// @downloadURL  https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/ai-chat-navigator.user.js
+// @updateURL    https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-ai-chat-navigator.user.js
+// @downloadURL  https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-ai-chat-navigator.user.js
 // ==/UserScript==
 
 (() => {

@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         Search AI -> Studio UX (Collapse + Minimap)
+// @name         UAI Search AI -> Studio UX (Collapse + Minimap)
 // @namespace    MindTheGapLab.webfiles
 // @version      0.1.2
 // @description  Auto-collapses finished turns (1..N-1), adds codeblock chevrons, and renders an AI Studio turn minimap
@@ -8,8 +8,8 @@
 // @grant        none
 // @author       MindTheGapLab
 // @homepageURL  https://github.com/MindTheGapLab/webfiles
-// @updateURL    https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/search-ai-studio-ux.user.js
-// @downloadURL  https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/search-ai-studio-ux.user.js
+// @updateURL    https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-search-ai-studio-ux.user.js
+// @downloadURL  https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-search-ai-studio-ux.user.js
 // ==/UserScript==
 
 (function () {
