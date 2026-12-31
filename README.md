@@ -7,8 +7,9 @@ Userstyles, userscripts, and static filter lists for mobile Safari (wBlock) and 
 | File | Version | Type | Status | Raw Install URL |
 | :--- | :--- | :--- | :--- | :--- |
 | [`scripts/uai-ai-chat-enter-guard.user.js`](./scripts/uai-ai-chat-enter-guard.user.js) | `0.3.1` | UserScript | Verified | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-ai-chat-enter-guard.user.js` |
-| [`scripts/uai-ai-chat-declutter.user.js`](./scripts/uai-ai-chat-declutter.user.js) | `0.1.3` | UserScript | Active | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-ai-chat-declutter.user.js` |
-| [`scripts/uai-ai-chat-navigator.user.js`](./scripts/uai-ai-chat-navigator.user.js) | `0.1.4` | UserScript | Active | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-ai-chat-navigator.user.js` |
+| [`scripts/uai-ai-chat-declutter.user.js`](./scripts/uai-ai-chat-declutter.user.js) | `0.1.4` | UserScript | Active | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-ai-chat-declutter.user.js` |
+| [`scripts/uai-ai-chat-navigator.user.js`](./scripts/uai-ai-chat-navigator.user.js) | `0.1.5` | UserScript | Active | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-ai-chat-navigator.user.js` |
+| [`scripts/uai-ai-chat-usage.user.js`](./scripts/uai-ai-chat-usage.user.js) | `0.1.0` | UserScript | Active | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-ai-chat-usage.user.js` |
 | [`scripts/uai-raw-file-saver.user.js`](./scripts/uai-raw-file-saver.user.js) | `0.1.1` | UserScript | Active | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-raw-file-saver.user.js` |
 | [`scripts/uai-search-ai-studio-ux.user.js`](./scripts/uai-search-ai-studio-ux.user.js) | `0.1.2` | UserScript | Legacy (superseded) | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/scripts/uai-search-ai-studio-ux.user.js` |
 | [`styles/uai-search-ai-lite.user.css`](./styles/uai-search-ai-lite.user.css) | `0.1.3` | UserStyle | Broken (needs fix) | `https://raw.githubusercontent.com/MindTheGapLab/webfiles/main/styles/uai-search-ai-lite.user.css` |
@@ -19,7 +20,7 @@ Userstyles, userscripts, and static filter lists for mobile Safari (wBlock) and 
 - Install directly from any raw URL above using **Violentmonkey** (desktop Chromium/Firefox), **wBlock** (Safari / macOS / iOS), or **Stylus** (for `.user.css`).
 - Every script uses `@grant none` and Trusted-Types-safe DOM construction (`createElement` / `textContent` only) so it runs cleanly on Google properties.
 - **Upgrade note (`uai-*` rename):** Commits `24b2b79` and `06fec2a` renamed all artifacts under the `uai-` prefix (`uai-ai-chat-declutter.user.js` replaced `uai-search-ai-rhs-toggle.user.js`). Older installs pointing at unprefixed `@updateURL` paths will stop receiving updates and need a one-time reinstall from the table above.
-- **Shared status bar:** The three core `uai-ai-chat-*` scripts coordinate side-by-side pills inside a single Shadow DOM bar (`#wf-status-bar-host` via `window.__wfStatusBar`), regardless of load order. Each script also works standalone if installed alone.
+- **Shared status bar:** The `uai-ai-chat-*` scripts coordinate side-by-side pills inside a single Shadow DOM bar (`#wf-status-bar-host` via `window.__wfStatusBar`), regardless of load order. Each script also works standalone if installed alone.
 
 ## UAI AI Chat Enter Key Guard (`scripts/uai-ai-chat-enter-guard.user.js`)
 
@@ -40,8 +41,13 @@ Userstyles, userscripts, and static filter lists for mobile Safari (wBlock) and 
 ## UAI AI Chat Navigator (Minimap) (`scripts/uai-ai-chat-navigator.user.js`)
 
 - **What & Why:** Brings Google AI Studio's proportional right-edge minimap scrollbar to **Gemini** (`gemini.google.com`) and **Google Search AI Mode** (`google.com/search`, `/aimode`) without mutating host Angular or Wiz DOM trees.
-- **How:** Renders a read-only, Trusted-Types-safe fixed Shadow DOM rail (`#wf-chat-nav-host`, `28px` wide, `z-index: 2000`) inset clear of always-on desktop scrollbars (`Math.max(18, scrollbarWidth + 14)`). Includes top/bottom jump chevrons, a live `N/M` turn counter badge at the bottom of the rail, a draggable viewport scroll handle, proportional turn capsules (`user-query` inside `infinite-scroller[data-test-id="chat-history-container"]` on Gemini; `div[data-scope-id="turn"]` on Search AI Mode), and a wider opaque `#141417` hover card (`360px`, up to 5 lines / `240` chars) showing `#N/M`, each turn's prompt preview, and clickable `h2`/`h3` section headings.
+- **How:** Renders a read-only, Trusted-Types-safe fixed Shadow DOM rail (`#wf-chat-nav-host`, `36px` wide, `top: 52px / bottom: 44px` on Gemini, `z-index: 2000`) inset clear of always-on desktop scrollbars (`Math.max(18, scrollbarWidth + 14)`). Includes top/bottom jump chevrons, a live `N/M` turn counter badge at the bottom of the rail, a draggable viewport scroll handle, wider `36×22px` hit targets with `8×12px` proportional turn capsules (`user-query` inside `infinite-scroller[data-test-id="chat-history-container"]` on Gemini; `div[data-scope-id="turn"]` on Search AI Mode), and an opaque `#141417` hover card (`360px`, up to 5 lines / `240` chars) showing `#N/M`, each turn's prompt preview, and clickable `h2`/`h3` section headings.
 - **Status Pills & One-Shot History Hydration (Gemini):** When 2+ turns are present, registers a `Navigator` toggle pill (status dot indicates on/off) plus a Gemini-only one-shot history trigger (`Load full chat` -> `Loading…` -> `Full chat`, resetting per route). Because hydration is manual rather than auto-triggered on page load, Gemini settles naturally at the bottom without startup scroll races; clicking `Load full chat` steps to the top once to pull older turns and restores your prior reading position (or bottom if you were at the bottom).
+
+## UAI AI Chat Usage Limits (`scripts/uai-ai-chat-usage.user.js`)
+
+- **What & Why:** Adds a compact `5h X% · 7d Y%` quota pill to `#wf-status-bar-host` on Gemini chat routes so you can watch both the 5-hour and weekly usage windows without leaving the conversation.
+- **How:** Performs a lightweight same-origin `fetch('/usage')` (account-prefix aware for `/u/<n>/usage`), extracts `GXU_FIVE_HOURLY` and `GXU_WEEKLY` pools directly from the embedded initial payload (zero Relay persisted-query hash fragility), and shares a 5-minute `localStorage` cache across tabs (`storage` event sync). Refreshes passively after streamed replies finish (90s cooldown) or on pill click; Shift+click or right-click/long-press opens `/usage` in a new tab. Status dot follows Gemini's own thresholds (`ok` < 80%, `busy` amber ≥ 80%, `warn` red ≥ 100%).
 
 ## Other Artifacts
 

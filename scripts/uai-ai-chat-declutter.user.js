@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UAI AI Chat Declutter
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.3
+// @version      0.1.4
 // @description  Declutters AI chat interfaces: hides Google Search AI Mode's RHS rail by default (expanding reading lane & composer dock) and enforces collapse-by-default for collapsible elements (starting with Gemini inline Canvas previews).
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
@@ -23,7 +23,7 @@
   if (window !== window.top) return;
 
   const META = Object.freeze({
-    VERSION: '0.1.3',
+    VERSION: '0.1.4',
     SCRIPT_KEY: '__wfSearchAiRhsToggle',
     STATUS_BAR_KEY: '__wfStatusBar',
     HOST_ID: 'wf-status-bar-host',
@@ -282,6 +282,7 @@
     .bar {
       display: inline-flex;
       align-items: center;
+      flex-wrap: nowrap;
       gap: 8px;
       padding: 2px 6px;
       pointer-events: none;
@@ -290,6 +291,8 @@
       pointer-events: auto;
       display: inline-flex;
       align-items: center;
+      flex-shrink: 0;
+      white-space: nowrap;
       gap: 7px;
       padding: 5px 12px;
       border-radius: 999px;
@@ -315,6 +318,9 @@
     .pill[data-state="warn"] { color: var(--wf-fg-warn); border-color: var(--wf-border-warn); background: var(--wf-bg-warn); }
     .pill[data-state="warn"] .dot { background: var(--wf-dot-warn); }
   `;
+
+  const PILL_NOWRAP_PATCH_ID = 'wf-pill-nowrap-patch';
+  const PILL_NOWRAP_PATCH_CSS = '.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
 
   function readBool(key, fallback) {
     try {
@@ -389,10 +395,20 @@
     parent.appendChild(style);
   }
 
+  function ensureNoWrapInStatusBar() {
+    const shadow = document.getElementById(META.HOST_ID)?.shadowRoot;
+    if (!shadow || shadow.getElementById(PILL_NOWRAP_PATCH_ID)) return;
+    const patch = document.createElement('style');
+    patch.id = PILL_NOWRAP_PATCH_ID;
+    patch.textContent = PILL_NOWRAP_PATCH_CSS;
+    shadow.appendChild(patch);
+  }
+
   // Compatible with uai-ai-chat-enter-guard's shared window.__wfStatusBar contract.
   function getOrCreateStatusBar(mountResolver) {
     if (window[META.STATUS_BAR_KEY]) {
       window[META.STATUS_BAR_KEY].setMountResolver?.(mountResolver);
+      ensureNoWrapInStatusBar();
       return window[META.STATUS_BAR_KEY];
     }
 
@@ -414,6 +430,8 @@
       bar.className = 'bar';
       shadow.append(css, bar);
       isOwner = true;
+    } else {
+      ensureNoWrapInStatusBar();
     }
 
     const handlers = new Map();

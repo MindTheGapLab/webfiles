@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UAI AI Chat Navigator (Minimap)
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.4
+// @version      0.1.5
 // @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, intra-turn section navigation, and one-shot full-history loader for Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
@@ -26,7 +26,7 @@
   // Pillar 1: Constants, Layout & Shadow DOM Styles
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.1.4',
+    VERSION: '0.1.5',
     SCRIPT_KEY: '__wfChatNavigator',
     STATUS_BAR_KEY: '__wfStatusBar',
     STATUS_HOST_ID: 'wf-status-bar-host',
@@ -55,19 +55,19 @@
     DISCLAIMER_INNER_PX: 28,
     FALLBACK_BOTTOM_PX: 6,
     MIN_TURNS: 2,
-    MIN_HANDLE_PX: 26,
+    MIN_HANDLE_PX: 28,
     MAX_SECTIONS_PER_TURN: 12,
     MAX_PREVIEW_CHARS: 240,
     MAX_SECTION_CHARS: 64,
     ACTIVE_VIEWPORT_RATIO: 0.32,
     SCROLL_TOP_MARGIN_GEMINI: 16,
     SCROLL_TOP_MARGIN_SEARCH: 76,
-    RAIL_TOP_PX: 72,
+    RAIL_TOP_PX: 52,
     RAIL_TOP_SEARCH_PX: 132,
-    RAIL_BOTTOM_PX: 88,
+    RAIL_BOTTOM_PX: 44,
     RAIL_RIGHT_GAP_PX: 18,
     RAIL_SCROLLBAR_PAD_PX: 14,
-    RAIL_WIDTH_PX: 28,
+    RAIL_WIDTH_PX: 36,
     MAX_ANCESTOR_STEPS: 10,
   });
 
@@ -172,6 +172,7 @@
     .bar {
       display: inline-flex;
       align-items: center;
+      flex-wrap: nowrap;
       gap: 8px;
       padding: 2px 6px;
       pointer-events: none;
@@ -180,6 +181,8 @@
       pointer-events: auto;
       display: inline-flex;
       align-items: center;
+      flex-shrink: 0;
+      white-space: nowrap;
       gap: 7px;
       padding: 5px 12px;
       border-radius: 999px;
@@ -206,6 +209,9 @@
     .pill[data-state="warn"] .dot { background: var(--wf-dot-warn); }
   `;
 
+  const PILL_NOWRAP_PATCH_ID = 'wf-pill-nowrap-patch';
+  const PILL_NOWRAP_PATCH_CSS = '.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
+
   const RAIL_CSS = /* css */ `
     :host {
       all: initial;
@@ -225,8 +231,8 @@
     }
     .cap-btn {
       flex: 0 0 auto;
-      width: 20px;
-      height: 20px;
+      width: 24px;
+      height: 24px;
       padding: 0;
       border: none;
       border-radius: 999px;
@@ -243,8 +249,8 @@
       background: rgba(255, 255, 255, 0.1);
     }
     .cap-btn svg {
-      width: 13px;
-      height: 13px;
+      width: 14px;
+      height: 14px;
       display: block;
     }
     .rail-count {
@@ -264,7 +270,7 @@
       position: relative;
       flex: 1 1 auto;
       width: 100%;
-      margin: 6px 0;
+      margin: 4px 0;
       cursor: pointer;
       touch-action: none;
     }
@@ -282,7 +288,7 @@
       position: absolute;
       left: 50%;
       top: 0;
-      width: 7px;
+      width: 8px;
       height: 36px;
       transform: translateX(-50%);
       border-radius: 999px;
@@ -294,7 +300,7 @@
     .track:hover .handle,
     .handle[data-dragging="1"] {
       background: rgba(212, 212, 216, 0.55);
-      width: 8px;
+      width: 10px;
     }
     .handle[data-dragging="1"] {
       cursor: grabbing;
@@ -309,8 +315,8 @@
       position: absolute;
       left: 50%;
       transform: translate(-50%, -50%);
-      width: 24px;
-      height: 16px;
+      width: 36px;
+      height: 22px;
       padding: 0;
       border: none;
       background: transparent;
@@ -325,8 +331,8 @@
       z-index: 4;
     }
     .capsule {
-      width: 6px;
-      height: 10px;
+      width: 8px;
+      height: 12px;
       border-radius: 999px;
       background: rgba(161, 161, 170, 0.72);
       border: 1px solid rgba(18, 18, 20, 0.65);
@@ -334,19 +340,19 @@
       transition: transform 110ms ease, background 110ms ease, height 110ms ease, width 110ms ease;
     }
     .item:hover .capsule {
-      width: 8px;
-      height: 13px;
+      width: 10px;
+      height: 15px;
       background: #e4e4e7;
     }
     .item[data-active="1"] .capsule {
-      width: 8px;
-      height: 14px;
+      width: 10px;
+      height: 16px;
       background: #fafafa;
       box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25);
     }
     .popover {
       position: absolute;
-      right: 34px;
+      right: 42px;
       top: 0;
       width: 360px;
       max-height: 380px;
@@ -496,9 +502,19 @@
     },
   });
 
+  function ensureNoWrapInStatusBar() {
+    const shadow = document.getElementById(META.STATUS_HOST_ID)?.shadowRoot;
+    if (!shadow || shadow.getElementById(PILL_NOWRAP_PATCH_ID)) return;
+    const patch = document.createElement('style');
+    patch.id = PILL_NOWRAP_PATCH_ID;
+    patch.textContent = PILL_NOWRAP_PATCH_CSS;
+    shadow.appendChild(patch);
+  }
+
   function getOrCreateStatusBar(mountResolver) {
     if (window[META.STATUS_BAR_KEY]) {
       window[META.STATUS_BAR_KEY].setMountResolver?.(mountResolver);
+      ensureNoWrapInStatusBar();
       return window[META.STATUS_BAR_KEY];
     }
 
@@ -520,6 +536,8 @@
       bar.className = 'bar';
       shadow.append(css, bar);
       isOwner = true;
+    } else {
+      ensureNoWrapInStatusBar();
     }
 
     const handlers = new Map();
@@ -775,8 +793,8 @@
       if (r.width < 200 || r.height < 120) return null;
       const scrollbarW = Math.max(0, scroller.offsetWidth - scroller.clientWidth);
       const gutter = Math.max(LAYOUT.RAIL_RIGHT_GAP_PX, scrollbarW + LAYOUT.RAIL_SCROLLBAR_PAD_PX);
-      const top = Math.max(LAYOUT.RAIL_TOP_PX, Math.round(r.top) + 12);
-      const bottom = Math.max(LAYOUT.RAIL_BOTTOM_PX, Math.round(window.innerHeight - r.bottom) + 16);
+      const top = Math.max(LAYOUT.RAIL_TOP_PX, Math.round(r.top) + 6);
+      const bottom = Math.max(LAYOUT.RAIL_BOTTOM_PX, Math.round(window.innerHeight - r.bottom) + 8);
       const right = Math.max(
         gutter,
         Math.min(window.innerWidth - LAYOUT.RAIL_WIDTH_PX - 8, Math.round(window.innerWidth - r.right) + gutter)
