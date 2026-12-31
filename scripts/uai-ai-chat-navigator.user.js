@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         UAI AI Chat Navigator (Minimap)
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.3
-// @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, intra-turn section navigation, and full-history loading toggle for Gemini and Google Search AI Mode.
+// @version      0.1.4
+// @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, intra-turn section navigation, and one-shot full-history loader for Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
 // @match        https://www.google.com/aimode*
@@ -26,7 +26,7 @@
   // Pillar 1: Constants, Layout & Shadow DOM Styles
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.1.3',
+    VERSION: '0.1.4',
     SCRIPT_KEY: '__wfChatNavigator',
     STATUS_BAR_KEY: '__wfStatusBar',
     STATUS_HOST_ID: 'wf-status-bar-host',
@@ -34,7 +34,6 @@
     PILL_ID: 'chat-nav',
     ALL_PILL_ID: 'chat-nav-all',
     STORAGE_KEY: 'wf:chat-nav:enabled',
-    ALL_STORAGE_KEY: 'wf:chat-nav:load-all',
   });
 
   if (window[META.SCRIPT_KEY]) return;
@@ -44,7 +43,7 @@
     POPOVER_HIDE_MS: 160,
     LONG_PRESS_MS: 600,
     LOAD_ALL_STEP_MS: 650,
-    LOAD_ALL_SETTLE_MS: 1800,
+    LOAD_ALL_SETTLE_MS: 1950,
     LOAD_ALL_MAX_STEPS: 40,
   });
 
@@ -58,7 +57,7 @@
     MIN_TURNS: 2,
     MIN_HANDLE_PX: 26,
     MAX_SECTIONS_PER_TURN: 12,
-    MAX_PREVIEW_CHARS: 92,
+    MAX_PREVIEW_CHARS: 240,
     MAX_SECTION_CHARS: 64,
     ACTIVE_VIEWPORT_RATIO: 0.32,
     SCROLL_TOP_MARGIN_GEMINI: 16,
@@ -66,7 +65,8 @@
     RAIL_TOP_PX: 72,
     RAIL_TOP_SEARCH_PX: 132,
     RAIL_BOTTOM_PX: 88,
-    RAIL_RIGHT_GAP_PX: 6,
+    RAIL_RIGHT_GAP_PX: 18,
+    RAIL_SCROLLBAR_PAD_PX: 14,
     RAIL_WIDTH_PX: 28,
     MAX_ANCESTOR_STEPS: 10,
   });
@@ -133,16 +133,16 @@
   });
 
   const COPY = Object.freeze({
-    ON_LABEL: 'nav:on',
+    ON_LABEL: 'Navigator',
     ON_TITLE: 'Chat navigator minimap visible — click to hide',
-    OFF_LABEL: 'nav:off',
+    OFF_LABEL: 'Navigator',
     OFF_TITLE: 'Chat navigator minimap hidden — click to show',
-    ALL_OFF_LABEL: 'all:off',
-    ALL_OFF_TITLE: 'Lazy history (Gemini default) — click to load full conversation automatically',
-    ALL_BUSY_LABEL: 'all:loading...',
+    ALL_IDLE_LABEL: 'Load full chat',
+    ALL_IDLE_TITLE: 'Load full conversation history for this chat (steps to top once)',
+    ALL_BUSY_LABEL: 'Loading…',
     ALL_BUSY_TITLE: 'Loading earlier turns — click to cancel',
-    ALL_ON_LABEL: 'all:on',
-    ALL_ON_TITLE: 'Auto-load full conversation enabled — click to return to lazy loading on future chats',
+    ALL_DONE_LABEL: 'Full chat',
+    ALL_DONE_TITLE: 'Full conversation loaded for this chat — click to re-check top',
     TOP_TITLE: 'Jump to top',
     BOTTOM_TITLE: 'Jump to bottom',
   });
@@ -348,13 +348,13 @@
       position: absolute;
       right: 34px;
       top: 0;
-      width: 276px;
-      max-height: 280px;
+      width: 360px;
+      max-height: 380px;
       display: none;
       flex-direction: column;
       border-radius: 10px;
       border: 1px solid rgba(255, 255, 255, 0.14);
-      background: rgba(20, 20, 23, 0.96);
+      background: #141417;
       color: #e4e4e7;
       box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
       overflow: hidden;
@@ -392,7 +392,7 @@
       flex: 1 1 auto;
       min-width: 0;
       display: -webkit-box;
-      -webkit-line-clamp: 2;
+      -webkit-line-clamp: 5;
       -webkit-box-orient: vertical;
       overflow: hidden;
       word-break: break-word;
@@ -403,7 +403,7 @@
       border-top: 1px solid rgba(255, 255, 255, 0.09);
       padding: 4px 0;
       overflow-y: auto;
-      max-height: 196px;
+      max-height: 240px;
       scrollbar-width: thin;
     }
     .pop-sec {
@@ -773,11 +773,13 @@
       if (!(scroller instanceof HTMLElement) || !scroller.isConnected) return null;
       const r = scroller.getBoundingClientRect();
       if (r.width < 200 || r.height < 120) return null;
+      const scrollbarW = Math.max(0, scroller.offsetWidth - scroller.clientWidth);
+      const gutter = Math.max(LAYOUT.RAIL_RIGHT_GAP_PX, scrollbarW + LAYOUT.RAIL_SCROLLBAR_PAD_PX);
       const top = Math.max(LAYOUT.RAIL_TOP_PX, Math.round(r.top) + 12);
       const bottom = Math.max(LAYOUT.RAIL_BOTTOM_PX, Math.round(window.innerHeight - r.bottom) + 16);
       const right = Math.max(
-        LAYOUT.RAIL_RIGHT_GAP_PX,
-        Math.min(window.innerWidth - LAYOUT.RAIL_WIDTH_PX - 8, Math.round(window.innerWidth - r.right) + LAYOUT.RAIL_RIGHT_GAP_PX)
+        gutter,
+        Math.min(window.innerWidth - LAYOUT.RAIL_WIDTH_PX - 8, Math.round(window.innerWidth - r.right) + gutter)
       );
       return { top, bottom, right };
     },
@@ -870,10 +872,12 @@
       }));
     },
     getRailRect() {
+      const scrollbarW = Math.max(0, window.innerWidth - document.documentElement.clientWidth);
+      const gutter = Math.max(LAYOUT.RAIL_RIGHT_GAP_PX, scrollbarW + LAYOUT.RAIL_SCROLLBAR_PAD_PX);
       return {
         top: LAYOUT.RAIL_TOP_SEARCH_PX,
         bottom: LAYOUT.RAIL_BOTTOM_PX,
-        right: LAYOUT.RAIL_RIGHT_GAP_PX,
+        right: gutter,
       };
     },
   });
@@ -887,7 +891,6 @@
 
   const state = {
     enabled: Storage.readBool(META.STORAGE_KEY, true),
-    loadAll: Storage.readBool(META.ALL_STORAGE_KEY, false),
     hydrating: false,
     turns: [],
     metrics: [],
@@ -914,6 +917,7 @@
   let lastHydrateHeight = -1;
   let hydrateIdleMs = 0;
   let savedDistFromBottom = null;
+  let savedWasAtBottom = false;
 
   function getRouteKey() {
     return `${location.pathname}${location.search}`;
@@ -922,10 +926,14 @@
   function restoreHydrationScroll(targetScroller) {
     if (savedDistFromBottom === null) return;
     const dist = savedDistFromBottom;
+    const wasAtBottom = savedWasAtBottom;
     savedDistFromBottom = null;
+    savedWasAtBottom = false;
     if (targetScroller instanceof HTMLElement && targetScroller.isConnected) {
       const maxScroll = Math.max(0, targetScroller.scrollHeight - targetScroller.clientHeight);
-      const targetTop = Math.max(0, Math.min(maxScroll, targetScroller.scrollHeight - dist));
+      const targetTop = wasAtBottom
+        ? maxScroll
+        : Math.max(0, Math.min(maxScroll, targetScroller.scrollHeight - dist));
       targetScroller.scrollTo({ top: targetTop, behavior: 'instant' });
     }
   }
@@ -944,6 +952,7 @@
       restoreHydrationScroll(scroller);
     } else {
       savedDistFromBottom = null;
+      savedWasAtBottom = false;
     }
   }
 
@@ -990,6 +999,8 @@
     stopHydration(false, false);
     scroller = currentScroller;
     lastRouteKey = routeKey;
+    const maxScroll = Math.max(0, currentScroller.scrollHeight - currentScroller.clientHeight);
+    savedWasAtBottom = maxScroll > 0 && currentScroller.scrollTop >= maxScroll - 48;
     savedDistFromBottom = Math.max(0, currentScroller.scrollHeight - currentScroller.scrollTop);
     state.hydrating = true;
     lastHydrateCount = adapter.getTurns(currentScroller).length;
@@ -1034,6 +1045,14 @@
       const y = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop;
       scrollToOffset(y - adapter.scrollTopMargin, 'smooth');
     }
+  }
+
+  function resolveTurnElement(index) {
+    const cached = state.turns[index]?.el;
+    if (cached instanceof HTMLElement && cached.isConnected) return cached;
+    const fresh = scroller ? adapter.getTurns(scroller) : [];
+    if (fresh.length) state.turns = fresh;
+    return fresh[index]?.el || null;
   }
 
   function removeRail() {
@@ -1215,7 +1234,8 @@
       titleSpan.textContent = turn.preview;
       head.append(idxSpan, titleSpan);
       head.addEventListener('click', () => {
-        scrollToElement(turn.el);
+        const target = resolveTurnElement(index);
+        if (target) scrollToElement(target);
         hidePopoverNow();
       });
       popover.appendChild(head);
@@ -1232,7 +1252,12 @@
           btn.textContent = sec.text;
           btn.title = sec.text;
           btn.addEventListener('click', () => {
-            scrollToElement(sec.el);
+            let target = sec.el;
+            if (!(target instanceof HTMLElement) || !target.isConnected) {
+              resolveTurnElement(index);
+              target = state.turns[index]?.getSections().find((s) => s.text === sec.text)?.el || null;
+            }
+            if (target) scrollToElement(target);
             hidePopoverNow();
           });
           list.appendChild(btn);
@@ -1288,7 +1313,8 @@
       btn.addEventListener('pointerleave', scheduleHidePopover);
       btn.addEventListener('click', (ev) => {
         ev.stopPropagation();
-        scrollToElement(turn.el);
+        const target = resolveTurnElement(i);
+        if (target) scrollToElement(target);
       });
       frag.appendChild(btn);
     });
@@ -1302,7 +1328,8 @@
     const trackHeight = railEls.track.clientHeight || 1;
     const ratio = Math.min(1, m.clientHeight / Math.max(1, m.scrollHeight));
     const handleHeight = Math.max(LAYOUT.MIN_HANDLE_PX, Math.min(trackHeight, Math.round(ratio * trackHeight)));
-    const maxScroll = Math.max(1, m.scrollHeight - m.clientHeight);
+    const rawMaxScroll = Math.max(0, m.scrollHeight - m.clientHeight);
+    const maxScroll = Math.max(1, rawMaxScroll);
     const progress = Math.max(0, Math.min(1, m.scrollTop / maxScroll));
     const handleTop = Math.round(progress * Math.max(0, trackHeight - handleHeight));
 
@@ -1310,13 +1337,19 @@
     railEls.handle.style.top = `${handleTop}px`;
 
     // Determine active turn from cached offsets (zero DOM layout reads).
-    const threshold = m.scrollTop + m.clientHeight * LAYOUT.ACTIVE_VIEWPORT_RATIO;
     let active = 0;
-    for (let i = 0; i < state.metrics.length; i += 1) {
-      if (state.metrics[i].top <= threshold) {
-        active = i;
-      } else {
-        break;
+    if (rawMaxScroll > 0 && m.scrollTop >= rawMaxScroll - 4) {
+      active = state.metrics.length - 1;
+    } else if (m.scrollTop <= 4) {
+      active = 0;
+    } else {
+      const threshold = m.scrollTop + m.clientHeight * LAYOUT.ACTIVE_VIEWPORT_RATIO;
+      for (let i = 0; i < state.metrics.length; i += 1) {
+        if (state.metrics[i].top <= threshold) {
+          active = i;
+        } else {
+          break;
+        }
       }
     }
     state.activeIndex = active;
@@ -1393,23 +1426,14 @@
     sync();
   }
 
-  function onAllPillToggle() {
+  function onAllPillClick() {
     if (state.hydrating) {
       stopHydration(true, true);
-      state.loadAll = false;
-      Storage.writeBool(META.ALL_STORAGE_KEY, false);
       renderAllPill(true);
       return;
     }
-    state.loadAll = !state.loadAll;
-    Storage.writeBool(META.ALL_STORAGE_KEY, state.loadAll);
-    if (state.loadAll) {
-      hydratedRouteKey = null;
-      startHydration();
-    } else {
-      stopHydration(true, false);
-      renderAllPill(true);
-    }
+    hydratedRouteKey = null;
+    startHydration();
   }
 
   function renderAllPill(hasEnoughTurns) {
@@ -1418,18 +1442,19 @@
       return;
     }
     const bar = getOrCreateStatusBar(adapter.getStatusBarMount);
-    const pillState = state.hydrating ? 'busy' : (state.loadAll ? 'ok' : 'off');
+    const loaded = hydratedRouteKey === getRouteKey();
+    const pillState = state.hydrating ? 'busy' : (loaded ? 'ok' : 'off');
     const label = state.hydrating
       ? COPY.ALL_BUSY_LABEL
-      : (state.loadAll ? COPY.ALL_ON_LABEL : COPY.ALL_OFF_LABEL);
+      : (loaded ? COPY.ALL_DONE_LABEL : COPY.ALL_IDLE_LABEL);
     const title = state.hydrating
       ? COPY.ALL_BUSY_TITLE
-      : (state.loadAll ? COPY.ALL_ON_TITLE : COPY.ALL_OFF_TITLE);
+      : (loaded ? COPY.ALL_DONE_TITLE : COPY.ALL_IDLE_TITLE);
     bar.setPill(META.ALL_PILL_ID, {
       label,
       state: pillState,
       title,
-      onClick: onAllPillToggle,
+      onClick: onAllPillClick,
     });
   }
 
@@ -1475,16 +1500,6 @@
     scroller = nextScroller;
     const turns = nextScroller ? adapter.getTurns(nextScroller) : [];
     const hasEnoughTurns = turns.length >= LAYOUT.MIN_TURNS;
-
-    if (
-      adapter.supportsHistoryHydration &&
-      state.loadAll &&
-      hasEnoughTurns &&
-      !state.hydrating &&
-      hydratedRouteKey !== routeKey
-    ) {
-      startHydration(routeKey);
-    }
 
     renderPill(hasEnoughTurns);
 
