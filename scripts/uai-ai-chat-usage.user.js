@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UAI AI Chat Usage Limits
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.2
+// @version      0.1.3
 // @description  Displays compact Gemini 5-hour and weekly usage percentages and reset countdowns inside the shared #wf-status-bar-host pill bar by reading /usage on demand with multi-tab caching.
 // @match        https://gemini.google.com/*
 // @grant        none
@@ -20,7 +20,7 @@
   if (location.hostname !== 'gemini.google.com') return;
 
   const META = Object.freeze({
-    VERSION: '0.1.2',
+    VERSION: '0.1.3',
     SCRIPT_KEY: '__wfChatUsage',
     STATUS_BAR_KEY: '__wfStatusBar',
     STATUS_HOST_ID: 'wf-status-bar-host',
@@ -34,6 +34,7 @@
     BOOT_DELAY_MS: 1400,
     OBSERVER_DEBOUNCE_MS: 500,
     CACHE_TTL_MS: 5 * 60 * 1000,
+    RESET_REFETCH_COOLDOWN_MS: 30 * 1000,
     RESPONSE_COOLDOWN_MS: 90 * 1000,
     MANUAL_COOLDOWN_MS: 3000,
     FAIL_BACKOFF_MS: 10 * 60 * 1000,
@@ -189,6 +190,13 @@
       padding: 0;
       gap: 0;
       overflow: hidden;
+      background: var(--wf-bg);
+      border-color: var(--wf-border);
+      color: var(--wf-fg);
+    }
+    .pill[data-wf-pill-id="${META.PILL_ID}"][data-wf-usage-split="1"]:hover {
+      border-color: var(--wf-border-hover);
+      color: var(--wf-fg-hover);
     }
     .pill[data-wf-pill-id="${META.PILL_ID}"][data-wf-usage-split="1"] .dot,
     .pill[data-wf-pill-id="${META.PILL_ID}"][data-wf-usage-split="1"] .txt {
@@ -216,14 +224,17 @@
       border-left: 1px solid rgba(255, 255, 255, 0.14);
     }
     .wf-u-seg[data-tier="mid"] {
+      color: #fde68a;
       --wf-u-accent: #f59e0b;
       --wf-u-tint: rgba(245, 158, 11, 0.18);
     }
     .wf-u-seg[data-tier="high"] {
+      color: #fed7aa;
       --wf-u-accent: #f97316;
       --wf-u-tint: rgba(249, 115, 22, 0.22);
     }
     .wf-u-seg[data-tier="crit"] {
+      color: #fecaca;
       --wf-u-accent: #ef4444;
       --wf-u-tint: rgba(239, 68, 68, 0.26);
     }
@@ -616,6 +627,14 @@
     };
   }
 
+  function isResetDue(snap, now = Date.now()) {
+    if (!snap) return false;
+    return Boolean(
+      (snap.fiveHour?.resetsAtMs && snap.fiveHour.resetsAtMs <= now) ||
+      (snap.weekly?.resetsAtMs && snap.weekly.resetsAtMs <= now)
+    );
+  }
+
   function formatReset(ms, includeDate) {
     if (!ms) return '';
     try {
@@ -631,7 +650,7 @@
   function formatCountdown(ms) {
     if (!ms) return '';
     const diffMs = ms - Date.now();
-    if (diffMs <= 0) return 'now';
+    if (diffMs <= 0) return 'due';
     const totalMins = Math.max(1, Math.round(diffMs / 60000));
     if (totalMins < 60) return `in ${totalMins}m`;
     const hours = Math.floor(totalMins / 60);
@@ -719,6 +738,7 @@
     fetching: false,
     unavailableUntil: 0,
     lastManualAt: 0,
+    lastResetRefetchAt: 0,
     wasStreaming: false,
   };
 
@@ -806,10 +826,14 @@
     const cached = readCache();
     if (cached && (cached.fiveHour || cached.weekly)) {
       state.snapshot = cached;
-      if (!force && now - cached.fetchedAt < TIMING.CACHE_TTL_MS) {
+      const staleByAge = now - cached.fetchedAt >= TIMING.CACHE_TTL_MS;
+      const resetDue = isResetDue(cached, now);
+      const staleByReset = resetDue && now - state.lastResetRefetchAt >= TIMING.RESET_REFETCH_COOLDOWN_MS;
+      if (!force && !staleByAge && !staleByReset) {
         renderPill();
         return;
       }
+      if (resetDue) state.lastResetRefetchAt = now;
     }
 
     state.fetching = true;
@@ -856,6 +880,9 @@
       const cached = readCache();
       if (cached && (cached.fiveHour || cached.weekly)) state.snapshot = cached;
     }
+    if (isResetDue(state.snapshot) && Date.now() - state.lastResetRefetchAt >= TIMING.RESET_REFETCH_COOLDOWN_MS) {
+      refreshUsage({ force: false });
+    }
     renderPill();
   }
 
@@ -887,7 +914,7 @@
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible' || !isChatRoute()) return;
       const age = state.snapshot ? Date.now() - state.snapshot.fetchedAt : Infinity;
-      if (age >= TIMING.CACHE_TTL_MS) refreshUsage({ force: false });
+      if (age >= TIMING.CACHE_TTL_MS || isResetDue(state.snapshot)) refreshUsage({ force: false });
     });
 
     setTimeout(() => {
