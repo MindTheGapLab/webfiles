@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UAI AI Chat Navigator (Minimap)
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.5
+// @version      0.1.6
 // @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, intra-turn section navigation, and one-shot full-history loader for Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
@@ -26,7 +26,7 @@
   // Pillar 1: Constants, Layout & Shadow DOM Styles
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.1.5',
+    VERSION: '0.1.6',
     SCRIPT_KEY: '__wfChatNavigator',
     STATUS_BAR_KEY: '__wfStatusBar',
     STATUS_HOST_ID: 'wf-status-bar-host',
@@ -68,6 +68,9 @@
     RAIL_RIGHT_GAP_PX: 18,
     RAIL_SCROLLBAR_PAD_PX: 14,
     RAIL_WIDTH_PX: 36,
+    MOBILE_BREAKPOINT_PX: 600,
+    RAIL_WIDTH_MOBILE_PX: 24,
+    RAIL_RIGHT_MOBILE_PX: 2,
     MAX_ANCESTOR_STEPS: 10,
   });
 
@@ -142,7 +145,8 @@
     ALL_BUSY_LABEL: 'Loading…',
     ALL_BUSY_TITLE: 'Loading earlier turns — click to cancel',
     ALL_DONE_LABEL: 'Full chat',
-    ALL_DONE_TITLE: 'Full conversation loaded for this chat — click to re-check top',
+    ALL_DONE_TITLE: 'Full conversation loaded for this chat — Shift+click or right-click/long-press to re-check top',
+    ALL_STREAMING_TITLE: 'History loading paused while Gemini is generating',
     TOP_TITLE: 'Jump to top',
     BOTTOM_TITLE: 'Jump to bottom',
   });
@@ -211,6 +215,23 @@
 
   const PILL_NOWRAP_PATCH_ID = 'wf-pill-nowrap-patch';
   const PILL_NOWRAP_PATCH_CSS = '.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
+
+  const PILL_MOBILE_PATCH_ID = 'wf-pill-mobile-patch';
+  const PILL_MOBILE_PATCH_CSS = [
+    '@media (max-width: 600px), (pointer: coarse) {',
+    '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
+    '.bar::-webkit-scrollbar{display:none;}',
+    '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
+    '}',
+  ].join('');
+
+  const NAV_PILL_STYLE_ID = 'wf-nav-pill-style';
+  const NAV_PILL_CSS = [
+    `.pill[data-wf-pill-id="${META.ALL_PILL_ID}"][data-state="ok"]{cursor:default;}`,
+    `.pill[data-wf-pill-id="${META.ALL_PILL_ID}"][aria-disabled="true"]{opacity:0.48;cursor:not-allowed;}`,
+  ].join('');
+
+  const GEMINI_STOP_SEL = 'gem-icon-button.send-button.stop, button[aria-label="Stop response"], mat-icon[fonticon="stop"]';
 
   const RAIL_CSS = /* css */ `
     :host {
@@ -435,6 +456,14 @@
       color: #fafafa;
       background: rgba(255, 255, 255, 0.07);
     }
+    :host([data-compact="1"]) .cap-btn { width: 20px; height: 20px; }
+    :host([data-compact="1"]) .cap-btn svg { width: 12px; height: 12px; }
+    :host([data-compact="1"]) .item { width: 24px; height: 20px; }
+    :host([data-compact="1"]) .capsule { width: 6px; height: 10px; }
+    :host([data-compact="1"]) .item[data-active="1"] .capsule { width: 8px; height: 14px; }
+    :host([data-compact="1"]) .handle { width: 6px; }
+    :host([data-compact="1"]) .rail-count { font-size: 8.5px; }
+    :host([data-compact="1"]) .popover { right: 28px; width: min(300px, calc(100vw - 40px)); }
   `;
 
   // =========================================================================
@@ -465,6 +494,13 @@
       style.id = id;
       style.textContent = cssText;
       parent.appendChild(style);
+    },
+    injectShadowStyleOnce(shadow, id, cssText) {
+      if (!shadow || shadow.getElementById(id)) return;
+      const style = document.createElement('style');
+      style.id = id;
+      style.textContent = cssText;
+      shadow.appendChild(style);
     },
     isLayoutBox(el) {
       if (!(el instanceof HTMLElement) || !el.isConnected) return false;
@@ -502,19 +538,18 @@
     },
   });
 
-  function ensureNoWrapInStatusBar() {
+  function ensureStatusBarPatches() {
     const shadow = document.getElementById(META.STATUS_HOST_ID)?.shadowRoot;
-    if (!shadow || shadow.getElementById(PILL_NOWRAP_PATCH_ID)) return;
-    const patch = document.createElement('style');
-    patch.id = PILL_NOWRAP_PATCH_ID;
-    patch.textContent = PILL_NOWRAP_PATCH_CSS;
-    shadow.appendChild(patch);
+    if (!shadow) return;
+    Dom.injectShadowStyleOnce(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
+    Dom.injectShadowStyleOnce(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+    Dom.injectShadowStyleOnce(shadow, NAV_PILL_STYLE_ID, NAV_PILL_CSS);
   }
 
   function getOrCreateStatusBar(mountResolver) {
     if (window[META.STATUS_BAR_KEY]) {
       window[META.STATUS_BAR_KEY].setMountResolver?.(mountResolver);
-      ensureNoWrapInStatusBar();
+      ensureStatusBarPatches();
       return window[META.STATUS_BAR_KEY];
     }
 
@@ -536,9 +571,10 @@
       bar.className = 'bar';
       shadow.append(css, bar);
       isOwner = true;
-    } else {
-      ensureNoWrapInStatusBar();
     }
+    Dom.injectShadowStyleOnce(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
+    Dom.injectShadowStyleOnce(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+    Dom.injectShadowStyleOnce(shadow, NAV_PILL_STYLE_ID, NAV_PILL_CSS);
 
     const handlers = new Map();
     const longPressHandlers = new Map();
@@ -791,15 +827,29 @@
       if (!(scroller instanceof HTMLElement) || !scroller.isConnected) return null;
       const r = scroller.getBoundingClientRect();
       if (r.width < 200 || r.height < 120) return null;
+      const top = Math.max(LAYOUT.RAIL_TOP_PX, Math.round(r.top) + 6);
+      let bottom = Math.max(LAYOUT.RAIL_BOTTOM_PX, Math.round(window.innerHeight - r.bottom) + 8);
+      if (window.innerWidth <= LAYOUT.MOBILE_BREAKPOINT_PX) {
+        const composer = document.querySelector('input-container, input-area-v2');
+        if (composer instanceof HTMLElement && Dom.isVisible(composer)) {
+          const cr = composer.getBoundingClientRect();
+          bottom = Math.max(bottom, Math.round(window.innerHeight - cr.top) + 8);
+        }
+        return {
+          top,
+          bottom,
+          right: LAYOUT.RAIL_RIGHT_MOBILE_PX,
+          width: LAYOUT.RAIL_WIDTH_MOBILE_PX,
+          compact: true,
+        };
+      }
       const scrollbarW = Math.max(0, scroller.offsetWidth - scroller.clientWidth);
       const gutter = Math.max(LAYOUT.RAIL_RIGHT_GAP_PX, scrollbarW + LAYOUT.RAIL_SCROLLBAR_PAD_PX);
-      const top = Math.max(LAYOUT.RAIL_TOP_PX, Math.round(r.top) + 6);
-      const bottom = Math.max(LAYOUT.RAIL_BOTTOM_PX, Math.round(window.innerHeight - r.bottom) + 8);
       const right = Math.max(
         gutter,
         Math.min(window.innerWidth - LAYOUT.RAIL_WIDTH_PX - 8, Math.round(window.innerWidth - r.right) + gutter)
       );
-      return { top, bottom, right };
+      return { top, bottom, right, width: LAYOUT.RAIL_WIDTH_PX, compact: false };
     },
   });
 
@@ -890,12 +940,28 @@
       }));
     },
     getRailRect() {
+      if (window.innerWidth <= LAYOUT.MOBILE_BREAKPOINT_PX) {
+        let bottom = LAYOUT.RAIL_BOTTOM_PX;
+        const plate = findSearchAiPlate();
+        if (plate instanceof HTMLElement && Dom.isVisible(plate)) {
+          bottom = Math.max(bottom, Math.round(window.innerHeight - plate.getBoundingClientRect().top) + 8);
+        }
+        return {
+          top: LAYOUT.RAIL_TOP_SEARCH_PX,
+          bottom,
+          right: LAYOUT.RAIL_RIGHT_MOBILE_PX,
+          width: LAYOUT.RAIL_WIDTH_MOBILE_PX,
+          compact: true,
+        };
+      }
       const scrollbarW = Math.max(0, window.innerWidth - document.documentElement.clientWidth);
       const gutter = Math.max(LAYOUT.RAIL_RIGHT_GAP_PX, scrollbarW + LAYOUT.RAIL_SCROLLBAR_PAD_PX);
       return {
         top: LAYOUT.RAIL_TOP_SEARCH_PX,
         bottom: LAYOUT.RAIL_BOTTOM_PX,
         right: gutter,
+        width: LAYOUT.RAIL_WIDTH_PX,
+        compact: false,
       };
     },
   });
@@ -939,6 +1005,12 @@
 
   function getRouteKey() {
     return `${location.pathname}${location.search}`;
+  }
+
+  function isGeminiStreaming() {
+    if (adapter.id !== 'gemini') return false;
+    const el = document.querySelector(GEMINI_STOP_SEL);
+    return Boolean(el && Dom.isVisible(el));
   }
 
   function restoreHydrationScroll(targetScroller) {
@@ -1011,7 +1083,7 @@
   }
 
   function startHydration(routeKey = getRouteKey()) {
-    if (!adapter.supportsHistoryHydration) return;
+    if (!adapter.supportsHistoryHydration || isGeminiStreaming()) return;
     const currentScroller = adapter.getScroller();
     if (!(currentScroller instanceof HTMLElement) || !currentScroller.isConnected) return;
     stopHydration(false, false);
@@ -1215,6 +1287,8 @@
     railEls.host.style.top = `${rect.top}px`;
     railEls.host.style.bottom = `${rect.bottom}px`;
     railEls.host.style.right = `${rect.right}px`;
+    railEls.host.style.width = `${rect.width ?? LAYOUT.RAIL_WIDTH_PX}px`;
+    railEls.host.dataset.compact = rect.compact ? '1' : '0';
   }
 
   function hidePopoverNow() {
@@ -1444,12 +1518,21 @@
     sync();
   }
 
-  function onAllPillClick() {
+  function onAllPillClick(ev) {
     if (state.hydrating) {
       stopHydration(true, true);
       renderAllPill(true);
       return;
     }
+    if (isGeminiStreaming()) return;
+    const loaded = hydratedRouteKey === getRouteKey();
+    if (loaded && !ev?.shiftKey) return;
+    hydratedRouteKey = null;
+    startHydration();
+  }
+
+  function onAllPillForceRecheck() {
+    if (state.hydrating || isGeminiStreaming()) return;
     hydratedRouteKey = null;
     startHydration();
   }
@@ -1461,19 +1544,34 @@
     }
     const bar = getOrCreateStatusBar(adapter.getStatusBarMount);
     const loaded = hydratedRouteKey === getRouteKey();
+    const streaming = isGeminiStreaming();
+    const blockedByStream = streaming && !state.hydrating;
     const pillState = state.hydrating ? 'busy' : (loaded ? 'ok' : 'off');
     const label = state.hydrating
       ? COPY.ALL_BUSY_LABEL
       : (loaded ? COPY.ALL_DONE_LABEL : COPY.ALL_IDLE_LABEL);
-    const title = state.hydrating
-      ? COPY.ALL_BUSY_TITLE
-      : (loaded ? COPY.ALL_DONE_TITLE : COPY.ALL_IDLE_TITLE);
+    const title = blockedByStream
+      ? COPY.ALL_STREAMING_TITLE
+      : (state.hydrating
+        ? COPY.ALL_BUSY_TITLE
+        : (loaded ? COPY.ALL_DONE_TITLE : COPY.ALL_IDLE_TITLE));
     bar.setPill(META.ALL_PILL_ID, {
       label,
       state: pillState,
       title,
       onClick: onAllPillClick,
+      onLongPress: onAllPillForceRecheck,
     });
+
+    const shadow = document.getElementById(META.STATUS_HOST_ID)?.shadowRoot;
+    const allBtn = shadow?.querySelector(`[data-wf-pill-id="${META.ALL_PILL_ID}"]`);
+    if (allBtn instanceof HTMLElement) {
+      if (blockedByStream) {
+        allBtn.setAttribute('aria-disabled', 'true');
+      } else {
+        allBtn.removeAttribute('aria-disabled');
+      }
+    }
   }
 
   function renderPill(hasEnoughTurns) {

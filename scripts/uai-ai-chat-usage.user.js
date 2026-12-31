@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UAI AI Chat Usage Limits
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.0
+// @version      0.1.1
 // @description  Displays compact Gemini 5-hour and weekly usage percentages inside the shared #wf-status-bar-host pill bar by reading /usage on demand with multi-tab caching.
 // @match        https://gemini.google.com/*
 // @grant        none
@@ -20,7 +20,7 @@
   if (location.hostname !== 'gemini.google.com') return;
 
   const META = Object.freeze({
-    VERSION: '0.1.0',
+    VERSION: '0.1.1',
     SCRIPT_KEY: '__wfChatUsage',
     STATUS_BAR_KEY: '__wfStatusBar',
     STATUS_HOST_ID: 'wf-status-bar-host',
@@ -174,6 +174,92 @@
   const PILL_NOWRAP_PATCH_ID = 'wf-pill-nowrap-patch';
   const PILL_NOWRAP_PATCH_CSS = '.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
 
+  const PILL_MOBILE_PATCH_ID = 'wf-pill-mobile-patch';
+  const PILL_MOBILE_PATCH_CSS = [
+    '@media (max-width: 600px), (pointer: coarse) {',
+    '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
+    '.bar::-webkit-scrollbar{display:none;}',
+    '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
+    '}',
+  ].join('');
+
+  const USAGE_PILL_STYLE_ID = 'wf-usage-pill-style';
+  const USAGE_PILL_CSS = /* css */ `
+    .pill[data-wf-pill-id="${META.PILL_ID}"][data-wf-usage-split="1"] {
+      padding: 0;
+      gap: 0;
+      overflow: hidden;
+    }
+    .pill[data-wf-pill-id="${META.PILL_ID}"][data-wf-usage-split="1"] .dot,
+    .pill[data-wf-pill-id="${META.PILL_ID}"][data-wf-usage-split="1"] .txt {
+      display: none;
+    }
+    .pill[data-wf-pill-id="${META.PILL_ID}"][data-wf-usage-fetching="1"] .wf-u-wrap {
+      opacity: 0.55;
+    }
+    .wf-u-wrap {
+      display: inline-flex;
+      align-items: stretch;
+      transition: opacity 150ms ease;
+    }
+    .wf-u-seg {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      padding: 5px 10px;
+      line-height: 1.2;
+      overflow: hidden;
+      --wf-u-accent: #22c55e;
+      --wf-u-tint: rgba(34, 197, 94, 0.16);
+    }
+    .wf-u-seg + .wf-u-seg {
+      border-left: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .wf-u-seg[data-tier="mid"] {
+      --wf-u-accent: #f59e0b;
+      --wf-u-tint: rgba(245, 158, 11, 0.18);
+    }
+    .wf-u-seg[data-tier="high"] {
+      --wf-u-accent: #f97316;
+      --wf-u-tint: rgba(249, 115, 22, 0.22);
+    }
+    .wf-u-seg[data-tier="crit"] {
+      --wf-u-accent: #ef4444;
+      --wf-u-tint: rgba(239, 68, 68, 0.26);
+    }
+    .wf-u-fill {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: var(--wf-u-pct, 0%);
+      background: var(--wf-u-tint);
+      pointer-events: none;
+      transition: width 200ms ease;
+    }
+    .wf-u-bar {
+      position: absolute;
+      left: 0;
+      bottom: 0;
+      height: 2px;
+      width: var(--wf-u-pct, 0%);
+      background: var(--wf-u-accent);
+      pointer-events: none;
+      transition: width 200ms ease;
+    }
+    .wf-u-lbl {
+      position: relative;
+      z-index: 1;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+    @media (max-width: 600px), (pointer: coarse) {
+      .wf-u-seg { padding: 4px 7px; }
+    }
+  `;
+
+  const GEMINI_STOP_SEL = 'gem-icon-button.send-button.stop, button[aria-label="Stop response"], mat-icon[fonticon="stop"]';
+
   const GEMINI_ROUTE_RE = /^(?:\/u\/\d+)?(?:\/(?:app|notebook|students|scheduled)(?:\/.*)?|\/)?$/;
   const GEMINI_PAGE_STYLE_ID = 'wf-gemini-hide-disclaimer';
   const GEMINI_PAGE_CSS = /* css */ `
@@ -209,6 +295,14 @@
     parent.appendChild(style);
   }
 
+  function injectShadowStyleOnce(shadow, id, cssText) {
+    if (!shadow || shadow.getElementById(id)) return;
+    const patch = document.createElement('style');
+    patch.id = id;
+    patch.textContent = cssText;
+    shadow.appendChild(patch);
+  }
+
   function isLayoutBox(el) {
     if (!(el instanceof HTMLElement) || !el.isConnected) return false;
     const { display } = getComputedStyle(el);
@@ -237,19 +331,18 @@
     return null;
   }
 
-  function ensureNoWrapInStatusBar() {
+  function ensureStatusBarPatches() {
     const shadow = document.getElementById(META.STATUS_HOST_ID)?.shadowRoot;
-    if (!shadow || shadow.getElementById(PILL_NOWRAP_PATCH_ID)) return;
-    const patch = document.createElement('style');
-    patch.id = PILL_NOWRAP_PATCH_ID;
-    patch.textContent = PILL_NOWRAP_PATCH_CSS;
-    shadow.appendChild(patch);
+    if (!shadow) return;
+    injectShadowStyleOnce(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
+    injectShadowStyleOnce(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+    injectShadowStyleOnce(shadow, USAGE_PILL_STYLE_ID, USAGE_PILL_CSS);
   }
 
   function getOrCreateStatusBar(mountResolver) {
     if (window[META.STATUS_BAR_KEY]) {
       window[META.STATUS_BAR_KEY].setMountResolver?.(mountResolver);
-      ensureNoWrapInStatusBar();
+      ensureStatusBarPatches();
       return window[META.STATUS_BAR_KEY];
     }
 
@@ -271,9 +364,10 @@
       bar.className = 'bar';
       shadow.append(css, bar);
       isOwner = true;
-    } else {
-      ensureNoWrapInStatusBar();
     }
+    injectShadowStyleOnce(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
+    injectShadowStyleOnce(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+    injectShadowStyleOnce(shadow, USAGE_PILL_STYLE_ID, USAGE_PILL_CSS);
 
     const handlers = new Map();
     const longPressHandlers = new Map();
@@ -541,6 +635,66 @@
     return `${Math.round(mins / 60)}h ago`;
   }
 
+  function getUsageTier(pct) {
+    if (pct >= 95) return 'crit';
+    if (pct >= 80) return 'high';
+    if (pct >= 60) return 'mid';
+    return 'ok';
+  }
+
+  function buildSplitSegment(prefix, pct) {
+    const clamped = Math.max(0, Math.min(100, pct));
+    const seg = document.createElement('span');
+    seg.className = 'wf-u-seg';
+    seg.dataset.tier = getUsageTier(pct);
+    seg.style.setProperty('--wf-u-pct', `${clamped}%`);
+
+    const fill = document.createElement('span');
+    fill.className = 'wf-u-fill';
+    const barEl = document.createElement('span');
+    barEl.className = 'wf-u-bar';
+    const lbl = document.createElement('span');
+    lbl.className = 'wf-u-lbl';
+    lbl.textContent = `${prefix} ${pct}%`;
+
+    seg.append(fill, barEl, lbl);
+    return seg;
+  }
+
+  function renderSplitUsageDom(snap) {
+    const shadow = document.getElementById(META.STATUS_HOST_ID)?.shadowRoot;
+    const btn = shadow?.querySelector(`[data-wf-pill-id="${META.PILL_ID}"]`);
+    if (!(btn instanceof HTMLElement)) return;
+
+    const hasPools = Boolean(snap && (snap.fiveHour || snap.weekly));
+    btn.dataset.wfUsageFetching = state.fetching ? '1' : '0';
+
+    if (!hasPools) {
+      delete btn.dataset.wfUsageSplit;
+      btn.querySelector('.wf-u-wrap')?.remove();
+      return;
+    }
+
+    btn.dataset.wfUsageSplit = '1';
+    let wrap = btn.querySelector('.wf-u-wrap');
+    if (!wrap) {
+      wrap = document.createElement('span');
+      wrap.className = 'wf-u-wrap';
+      const txt = btn.querySelector('.txt') || btn.lastElementChild;
+      // Preserve .txt as lastElementChild for shared status-bar compatibility.
+      if (txt) {
+        btn.insertBefore(wrap, txt);
+      } else {
+        btn.appendChild(wrap);
+      }
+    }
+
+    const frag = document.createDocumentFragment();
+    if (snap.fiveHour) frag.appendChild(buildSplitSegment('5h', snap.fiveHour.pct));
+    if (snap.weekly) frag.appendChild(buildSplitSegment('7d', snap.weekly.pct));
+    wrap.replaceChildren(frag);
+  }
+
   // =========================================================================
   // Controller
   // =========================================================================
@@ -557,11 +711,8 @@
   }
 
   function isStreamingNow() {
-    return Boolean(
-      document.querySelector(
-        'button[aria-label*="Stop" i], mat-icon[fonticon="stop"], mat-icon[fonticon="stop_circle"]'
-      )
-    );
+    const el = document.querySelector(GEMINI_STOP_SEL);
+    return Boolean(el && isVisible(el));
   }
 
   function openUsagePage() {
@@ -600,15 +751,11 @@
     let title = 'Fetching Gemini usage limits…';
 
     if (snap && (snap.fiveHour || snap.weekly)) {
-      const parts = [];
-      if (snap.fiveHour) parts.push(`5h ${snap.fiveHour.pct}%`);
-      if (snap.weekly) parts.push(`7d ${snap.weekly.pct}%`);
-      label = state.fetching ? `${parts.join(' · ')} …` : parts.join(' · ');
-
+      label = '';
       const peak = Math.max(snap.fiveHour?.pct ?? 0, snap.weekly?.pct ?? 0);
       pillState = state.fetching
         ? 'busy'
-        : (peak >= 100 ? 'warn' : (peak >= 80 ? 'busy' : 'ok'));
+        : (peak >= 95 ? 'warn' : (peak >= 80 ? 'busy' : 'ok'));
 
       const lines = [];
       if (snap.fiveHour) {
@@ -630,6 +777,7 @@
       onClick: onPillClick,
       onLongPress: openUsagePage,
     });
+    renderSplitUsageDom(snap);
   }
 
   async function refreshUsage({ force = false } = {}) {

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         UAI AI Chat Declutter
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.4
-// @description  Declutters AI chat interfaces: hides Google Search AI Mode's RHS rail by default (expanding reading lane & composer dock) and enforces collapse-by-default for collapsible elements (starting with Gemini inline Canvas previews).
+// @version      0.1.5
+// @description  Declutters AI chat interfaces: hides Google Search AI Mode's RHS rail by default (expanding reading lane & composer dock), hides Gemini zero-state hero greeting & suggestions, and enforces collapse-by-default for collapsible elements (starting with Gemini inline Canvas previews).
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
 // @match        https://www.google.com/aimode*
@@ -23,7 +23,7 @@
   if (window !== window.top) return;
 
   const META = Object.freeze({
-    VERSION: '0.1.4',
+    VERSION: '0.1.5',
     SCRIPT_KEY: '__wfSearchAiRhsToggle',
     STATUS_BAR_KEY: '__wfStatusBar',
     HOST_ID: 'wf-status-bar-host',
@@ -52,12 +52,32 @@
   });
 
   // =========================================================================
-  // Branch A: Gemini — Collapse-by-Default Doctrine
+  // Branch A: Gemini — Collapse-by-Default Doctrine & Zero-State Declutter
   // Rule: Anything collapsible starts collapsed by default; manual re-opens
   // are respected via per-host WeakSet tracking + trusted click detection.
   // =========================================================================
   if (IS_GEMINI) {
     const GEMINI_ROUTE_RE = /^(?:\/u\/\d+)?(?:\/(?:app|notebook|students|scheduled)(?:\/.*)?|\/)?$/;
+    const GEMINI_ZERO_STATE_STYLE_ID = 'wf-gemini-zero-state-declutter';
+    const GEMINI_ZERO_STATE_CSS = /* css */ `
+      div.top-section-container.visible-primary-message.lm-centered,
+      div.modular-zero-state-container:nth-of-type(2):not(:has(input-area-v2, rich-textarea, [contenteditable="true"])) {
+        display: none !important;
+      }
+    `;
+
+    function injectGeminiZeroStateStyle() {
+      if (document.getElementById(GEMINI_ZERO_STATE_STYLE_ID)) return;
+      const parent = document.head || document.documentElement;
+      if (!parent) return;
+      const style = document.createElement('style');
+      style.id = GEMINI_ZERO_STATE_STYLE_ID;
+      style.textContent = GEMINI_ZERO_STATE_CSS;
+      parent.appendChild(style);
+    }
+
+    // Apply zero-state declutter CSS at document-start to prevent first-paint flicker.
+    injectGeminiZeroStateStyle();
 
     const GEMINI_COLLAPSE_RULES = Object.freeze([
       Object.freeze({
@@ -106,6 +126,8 @@
     }
 
     function bootGemini() {
+      injectGeminiZeroStateStyle();
+
       // Never re-collapse a host the user explicitly clicked (e.g., clicking "Open").
       document.addEventListener('click', (ev) => {
         if (!ev.isTrusted || !(ev.target instanceof Element)) return;
@@ -322,6 +344,15 @@
   const PILL_NOWRAP_PATCH_ID = 'wf-pill-nowrap-patch';
   const PILL_NOWRAP_PATCH_CSS = '.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
 
+  const PILL_MOBILE_PATCH_ID = 'wf-pill-mobile-patch';
+  const PILL_MOBILE_PATCH_CSS = [
+    '@media (max-width: 600px), (pointer: coarse) {',
+    '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
+    '.bar::-webkit-scrollbar{display:none;}',
+    '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
+    '}',
+  ].join('');
+
   function readBool(key, fallback) {
     try {
       const raw = localStorage.getItem(key);
@@ -395,20 +426,26 @@
     parent.appendChild(style);
   }
 
-  function ensureNoWrapInStatusBar() {
-    const shadow = document.getElementById(META.HOST_ID)?.shadowRoot;
-    if (!shadow || shadow.getElementById(PILL_NOWRAP_PATCH_ID)) return;
+  function injectShadowStyleOnce(shadow, id, cssText) {
+    if (!shadow || shadow.getElementById(id)) return;
     const patch = document.createElement('style');
-    patch.id = PILL_NOWRAP_PATCH_ID;
-    patch.textContent = PILL_NOWRAP_PATCH_CSS;
+    patch.id = id;
+    patch.textContent = cssText;
     shadow.appendChild(patch);
+  }
+
+  function ensureStatusBarPatches() {
+    const shadow = document.getElementById(META.HOST_ID)?.shadowRoot;
+    if (!shadow) return;
+    injectShadowStyleOnce(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
+    injectShadowStyleOnce(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
   }
 
   // Compatible with uai-ai-chat-enter-guard's shared window.__wfStatusBar contract.
   function getOrCreateStatusBar(mountResolver) {
     if (window[META.STATUS_BAR_KEY]) {
       window[META.STATUS_BAR_KEY].setMountResolver?.(mountResolver);
-      ensureNoWrapInStatusBar();
+      ensureStatusBarPatches();
       return window[META.STATUS_BAR_KEY];
     }
 
@@ -430,9 +467,9 @@
       bar.className = 'bar';
       shadow.append(css, bar);
       isOwner = true;
-    } else {
-      ensureNoWrapInStatusBar();
     }
+    injectShadowStyleOnce(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
+    injectShadowStyleOnce(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
 
     const handlers = new Map();
     const longPressHandlers = new Map();
