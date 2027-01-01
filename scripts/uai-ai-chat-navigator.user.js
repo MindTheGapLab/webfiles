@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UAI AI Chat Navigator (Minimap)
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.7
+// @version      0.1.8
 // @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, intra-turn section navigation, Search AI Mode gutter clearance, and one-shot full-history loader for Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
@@ -26,7 +26,7 @@
   // Pillar 1: Constants, Layout & Shadow DOM Styles
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.1.7',
+    VERSION: '0.1.8',
     SCRIPT_KEY: '__wfChatNavigator',
     STATUS_BAR_KEY: '__wfStatusBar',
     STATUS_HOST_ID: 'wf-status-bar-host',
@@ -126,6 +126,7 @@
     DISCLAIMER_INNER_PX: 28,
     FALLBACK_BOTTOM_PX: 6,
     MIN_TURNS: 2,
+    SINGLE_TURN_SCROLL_DELTA_PX: 80,
     MIN_HANDLE_PX: 28,
     MAX_SECTIONS_PER_TURN: 12,
     MAX_PREVIEW_CHARS: 240,
@@ -226,7 +227,6 @@
   const STATUS_BAR_CSS = /* css */ `
     :host {
       all: initial;
-      container-type: inline-size;
       --wf-bg: rgba(24, 24, 27, 0.88);
       --wf-bg-warn: rgba(69, 10, 10, 0.9);
       --wf-border: rgba(255, 255, 255, 0.14);
@@ -287,16 +287,11 @@
   `;
 
   const PILL_NOWRAP_PATCH_ID = 'wf-pill-nowrap-patch';
-  const PILL_NOWRAP_PATCH_CSS = ':host{container-type:inline-size;}.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
+  const PILL_NOWRAP_PATCH_CSS = ':host{container-type:normal;}.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
 
   const PILL_MOBILE_PATCH_ID = 'wf-pill-mobile-patch';
   const PILL_MOBILE_PATCH_CSS = [
     '@media (max-width: 600px), (pointer: coarse) {',
-    '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
-    '.bar::-webkit-scrollbar{display:none;}',
-    '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
-    '}',
-    '@container (max-width: 460px) {',
     '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
     '.bar::-webkit-scrollbar{display:none;}',
     '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
@@ -311,8 +306,7 @@
 
   const SEARCH_GUTTER_STYLE_ID = 'wf-nav-search-gutter-style';
   const SEARCH_GUTTER_CSS = /* css */ `
-    html[${META.NAV_RAIL_ATTR}="1"] div[data-scope-id="turn"],
-    html[${META.NAV_RAIL_ATTR}="1"] [data-wf-rhs-wide="1"] {
+    html[${META.NAV_RAIL_ATTR}="1"] div[data-scope-id="turn"] {
       padding-right: ${LAYOUT.SEARCH_GUTTER_PAD_PX}px !important;
       box-sizing: border-box !important;
     }
@@ -578,7 +572,12 @@
 
   const Dom = Object.freeze({
     injectStyleOnce(id, cssText) {
-      if (!cssText || document.getElementById(id)) return;
+      if (!cssText) return;
+      const existing = document.getElementById(id);
+      if (existing) {
+        if (existing.textContent !== cssText) existing.textContent = cssText;
+        return;
+      }
       const parent = document.head || document.documentElement;
       if (!parent) return;
       const style = document.createElement('style');
@@ -586,8 +585,13 @@
       style.textContent = cssText;
       parent.appendChild(style);
     },
-    injectShadowStyleOnce(shadow, id, cssText) {
-      if (!shadow || shadow.getElementById(id)) return;
+    upsertShadowStyle(shadow, id, cssText) {
+      if (!shadow) return;
+      const existing = shadow.getElementById(id);
+      if (existing) {
+        if (existing.textContent !== cssText) existing.textContent = cssText;
+        return;
+      }
       const style = document.createElement('style');
       style.id = id;
       style.textContent = cssText;
@@ -641,9 +645,9 @@
   function ensureStatusBarPatches() {
     const shadow = document.getElementById(META.STATUS_HOST_ID)?.shadowRoot;
     if (!shadow) return;
-    Dom.injectShadowStyleOnce(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
-    Dom.injectShadowStyleOnce(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
-    Dom.injectShadowStyleOnce(shadow, NAV_PILL_STYLE_ID, NAV_PILL_CSS);
+    Dom.upsertShadowStyle(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
+    Dom.upsertShadowStyle(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+    Dom.upsertShadowStyle(shadow, NAV_PILL_STYLE_ID, NAV_PILL_CSS);
   }
 
   function getOrCreateStatusBar(mountResolver) {
@@ -672,9 +676,9 @@
       shadow.append(css, bar);
       isOwner = true;
     }
-    Dom.injectShadowStyleOnce(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
-    Dom.injectShadowStyleOnce(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
-    Dom.injectShadowStyleOnce(shadow, NAV_PILL_STYLE_ID, NAV_PILL_CSS);
+    Dom.upsertShadowStyle(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
+    Dom.upsertShadowStyle(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+    Dom.upsertShadowStyle(shadow, NAV_PILL_STYLE_ID, NAV_PILL_CSS);
 
     const handlers = new Map();
     const longPressHandlers = new Map();
@@ -823,6 +827,8 @@
     hallucination-disclaimer {
       position: relative !important;
       box-sizing: border-box !important;
+      width: 100% !important;
+      max-width: 100% !important;
       min-height: ${LAYOUT.BAR_HEIGHT_PX}px !important;
       padding: 2px 0 !important;
       margin: 0 !important;
@@ -1033,7 +1039,9 @@
       return window;
     },
     getTurns() {
-      const turns = [...document.querySelectorAll('div[data-scope-id="turn"]')];
+      // Filter out hidden SPA turns retained from previous threads.
+      const turns = [...document.querySelectorAll('div[data-scope-id="turn"]')]
+        .filter((el) => Dom.isVisible(el));
       return turns.map((turnEl, i) => ({
         index: i,
         el: turnEl,
@@ -1065,13 +1073,14 @@
       const scrollbarW = Math.max(0, window.innerWidth - document.documentElement.clientWidth);
       const gutter = Math.max(LAYOUT.RAIL_RIGHT_GAP_PX, scrollbarW + LAYOUT.RAIL_SCROLLBAR_PAD_PX);
       const railLeft = window.innerWidth - gutter - LAYOUT.RAIL_WIDTH_PX;
-      const contentEl = document.querySelector('[data-container-id="main-col"]') ||
-        document.querySelector('div[data-scope-id="turn"]');
-      let needsGutter = false;
-      if (contentEl instanceof HTMLElement && Dom.isVisible(contentEl)) {
-        const cr = contentEl.getBoundingClientRect();
-        needsGutter = cr.right > railLeft - 6;
+      // Scan all visible content lanes rather than querySelector's first (possibly hidden SPA) match.
+      let maxRight = 0;
+      for (const el of document.querySelectorAll('div[data-scope-id="turn"], [data-container-id="main-col"], [data-wf-rhs-wide="1"]')) {
+        if (!(el instanceof HTMLElement) || !Dom.isVisible(el)) continue;
+        const cr = el.getBoundingClientRect();
+        if (cr.right > maxRight) maxRight = cr.right;
       }
+      const needsGutter = maxRight > railLeft - 8;
       return {
         top: LAYOUT.RAIL_TOP_SEARCH_PX,
         bottom,
@@ -1702,9 +1711,9 @@
     }
   }
 
-  function renderPill(hasEnoughTurns) {
+  function renderPill(hasAnyTurns, hasMultiTurns) {
     if (!document.body) return;
-    if (!adapter.isChatRoute() || !hasEnoughTurns) {
+    if (!adapter.isChatRoute() || !hasAnyTurns) {
       window[META.STATUS_BAR_KEY]?.removePill(META.PILL_ID);
       window[META.STATUS_BAR_KEY]?.removePill(META.ALL_PILL_ID);
       return;
@@ -1717,7 +1726,7 @@
       title: state.enabled ? COPY.ON_TITLE : COPY.OFF_TITLE,
       onClick: onPillToggle,
     });
-    renderAllPill(hasEnoughTurns);
+    renderAllPill(hasMultiTurns);
   }
 
   function sync() {
@@ -1737,18 +1746,23 @@
       state.turns = [];
       state.metrics = [];
       removeRail();
-      renderPill(false);
+      renderPill(false, false);
       return;
     }
 
     const nextScroller = adapter.getScroller();
     scroller = nextScroller;
     const turns = nextScroller ? adapter.getTurns(nextScroller) : [];
-    const hasEnoughTurns = turns.length >= LAYOUT.MIN_TURNS;
+    const hasAnyTurns = turns.length >= 1;
+    const hasMultiTurns = turns.length >= LAYOUT.MIN_TURNS;
+    const scrollMetrics = nextScroller ? getScrollMetrics(nextScroller) : null;
+    const singleTurnScrollable = turns.length === 1 &&
+      Boolean(scrollMetrics && scrollMetrics.scrollHeight > scrollMetrics.clientHeight + LAYOUT.SINGLE_TURN_SCROLL_DELTA_PX);
+    const shouldShowRail = hasMultiTurns || singleTurnScrollable;
 
-    renderPill(hasEnoughTurns);
+    renderPill(hasAnyTurns, hasMultiTurns);
 
-    if (!hasEnoughTurns || !state.enabled) {
+    if (!shouldShowRail || !state.enabled) {
       bindScrollTarget(null);
       state.turns = turns;
       state.metrics = [];
@@ -1799,7 +1813,10 @@
 
     // Re-measure when companion scripts toggle root layout attributes (e.g., rhs:off/on).
     const attrObserver = new MutationObserver(scheduleSync);
-    attrObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['data-wf-hide-rhs'] });
+    attrObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-wf-hide-rhs', 'data-wf-has-rhs'],
+    });
 
     window.addEventListener('popstate', scheduleSync);
     window.addEventListener('resize', () => {

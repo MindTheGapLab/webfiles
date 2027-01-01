@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UAI AI Chat Declutter
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.7
+// @version      0.1.8
 // @description  Declutters Gemini and Google Search AI Mode: unified Declutter pill, RHS sources rail hide + full-width lane, Gemini zero-state declutter, inline Canvas auto-collapse, zero-DOM-injection default-folded code blocks, and expand/collapse chevrons on all tables.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
@@ -23,7 +23,7 @@
   if (window !== window.top) return;
 
   const META = Object.freeze({
-    VERSION: '0.1.7',
+    VERSION: '0.1.8',
     SCRIPT_KEY: '__wfSearchAiRhsToggle',
     STATUS_BAR_KEY: '__wfStatusBar',
     HOST_ID: 'wf-status-bar-host',
@@ -198,7 +198,6 @@
   const STATUS_BAR_CSS = /* css */ `
     :host {
       all: initial;
-      container-type: inline-size;
       --wf-bg: rgba(24, 24, 27, 0.88);
       --wf-bg-warn: rgba(69, 10, 10, 0.9);
       --wf-border: rgba(255, 255, 255, 0.14);
@@ -259,16 +258,11 @@
   `;
 
   const PILL_NOWRAP_PATCH_ID = 'wf-pill-nowrap-patch';
-  const PILL_NOWRAP_PATCH_CSS = ':host{container-type:inline-size;}.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
+  const PILL_NOWRAP_PATCH_CSS = ':host{container-type:normal;}.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
 
   const PILL_MOBILE_PATCH_ID = 'wf-pill-mobile-patch';
   const PILL_MOBILE_PATCH_CSS = [
     '@media (max-width: 600px), (pointer: coarse) {',
-    '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
-    '.bar::-webkit-scrollbar{display:none;}',
-    '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
-    '}',
-    '@container (max-width: 460px) {',
     '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
     '.bar::-webkit-scrollbar{display:none;}',
     '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
@@ -372,7 +366,12 @@
   }
 
   function injectStyleOnce(id, cssText) {
-    if (!cssText || document.getElementById(id)) return;
+    if (!cssText) return;
+    const existing = document.getElementById(id);
+    if (existing) {
+      if (existing.textContent !== cssText) existing.textContent = cssText;
+      return;
+    }
     const parent = document.head || document.documentElement;
     if (!parent) return;
     const style = document.createElement('style');
@@ -381,8 +380,13 @@
     parent.appendChild(style);
   }
 
-  function injectShadowStyleOnce(shadow, id, cssText) {
-    if (!shadow || shadow.getElementById(id)) return;
+  function upsertShadowStyle(shadow, id, cssText) {
+    if (!shadow) return;
+    const existing = shadow.getElementById(id);
+    if (existing) {
+      if (existing.textContent !== cssText) existing.textContent = cssText;
+      return;
+    }
     const patch = document.createElement('style');
     patch.id = id;
     patch.textContent = cssText;
@@ -408,8 +412,8 @@
   function ensureStatusBarPatches() {
     const shadow = document.getElementById(META.HOST_ID)?.shadowRoot;
     if (!shadow) return;
-    injectShadowStyleOnce(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
-    injectShadowStyleOnce(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+    upsertShadowStyle(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
+    upsertShadowStyle(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
   }
 
   // Compatible with uai-ai-chat-enter-guard's shared window.__wfStatusBar contract.
@@ -439,8 +443,8 @@
       shadow.append(css, bar);
       isOwner = true;
     }
-    injectShadowStyleOnce(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
-    injectShadowStyleOnce(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+    upsertShadowStyle(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
+    upsertShadowStyle(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
 
     const handlers = new Map();
     const longPressHandlers = new Map();
@@ -656,6 +660,8 @@
       hallucination-disclaimer {
         position: relative !important;
         box-sizing: border-box !important;
+        width: 100% !important;
+        max-width: 100% !important;
         min-height: ${LAYOUT.BAR_HEIGHT_PX}px !important;
         padding: 2px 0 !important;
         margin: 0 !important;
