@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         UAI AI Chat Navigator (Minimap)
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.8
-// @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, intra-turn section navigation, Search AI Mode gutter clearance, and one-shot full-history loader for Gemini and Google Search AI Mode.
+// @version      0.1.9
+// @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, intra-turn section navigation, Search AI Mode avatar-aligned rail & gutter clearance, Gemini 3-dots rail alignment, and one-shot full-history loader for Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
 // @match        https://www.google.com/aimode*
@@ -26,7 +26,7 @@
   // Pillar 1: Constants, Layout & Shadow DOM Styles
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.1.8',
+    VERSION: '0.1.9',
     SCRIPT_KEY: '__wfChatNavigator',
     STATUS_BAR_KEY: '__wfStatusBar',
     STATUS_HOST_ID: 'wf-status-bar-host',
@@ -135,7 +135,7 @@
     SCROLL_TOP_MARGIN_GEMINI: 16,
     SCROLL_TOP_MARGIN_SEARCH: 76,
     RAIL_TOP_PX: 52,
-    RAIL_TOP_SEARCH_PX: 132,
+    RAIL_TOP_SEARCH_PX: 76,
     RAIL_BOTTOM_PX: 44,
     RAIL_RIGHT_GAP_PX: 18,
     RAIL_SCROLLBAR_PAD_PX: 14,
@@ -307,7 +307,7 @@
   const SEARCH_GUTTER_STYLE_ID = 'wf-nav-search-gutter-style';
   const SEARCH_GUTTER_CSS = /* css */ `
     html[${META.NAV_RAIL_ATTR}="1"] div[data-scope-id="turn"] {
-      padding-right: ${LAYOUT.SEARCH_GUTTER_PAD_PX}px !important;
+      padding-right: max(${LAYOUT.SEARCH_GUTTER_PAD_PX}px, var(--wf-aim-turn-pr, ${LAYOUT.SEARCH_GUTTER_PAD_PX}px)) !important;
       box-sizing: border-box !important;
     }
   `;
@@ -848,6 +848,32 @@
     }
   `;
 
+  function findGeminiThreeDotsBtn() {
+    const vw = window.innerWidth;
+    const isTopRight = (el) => {
+      if (!(el instanceof HTMLElement) || !Dom.isVisible(el)) return false;
+      const r = el.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= 104 && r.left > vw * 0.5 &&
+        r.width >= 16 && r.width <= 68 && r.height >= 16 && r.height <= 68;
+    };
+
+    const explicit = [
+      ...document.querySelectorAll('mat-icon[fonticon="more_vert"], mat-icon[data-mat-icon-name="more_vert"]'),
+    ]
+      .map((icon) => icon.closest('button') || icon)
+      .filter(isTopRight);
+    if (explicit.length) {
+      return explicit.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right)[0];
+    }
+
+    const candidates = [...document.querySelectorAll('button')]
+      .filter((btn) => isTopRight(btn) && btn.getBoundingClientRect().right >= vw - 96);
+    if (candidates.length) {
+      return candidates.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right)[0];
+    }
+    return null;
+  }
+
   function extractGeminiPreview(uq, index) {
     const lines = [...uq.querySelectorAll('.query-text-line')]
       .map((el) => el.textContent.trim())
@@ -933,7 +959,7 @@
       if (!(scroller instanceof HTMLElement) || !scroller.isConnected) return null;
       const r = scroller.getBoundingClientRect();
       if (r.width < 200 || r.height < 120) return null;
-      const top = Math.max(LAYOUT.RAIL_TOP_PX, Math.round(r.top) + 6);
+      let top = Math.max(LAYOUT.RAIL_TOP_PX, Math.round(r.top) + 6);
       let bottom = Math.max(LAYOUT.RAIL_BOTTOM_PX, Math.round(window.innerHeight - r.bottom) + 8);
       if (window.innerWidth <= LAYOUT.MOBILE_BREAKPOINT_PX) {
         const composer = document.querySelector('input-container, input-area-v2');
@@ -951,11 +977,24 @@
         };
       }
       const scrollbarW = Math.max(0, scroller.offsetWidth - scroller.clientWidth);
-      const gutter = Math.max(LAYOUT.RAIL_RIGHT_GAP_PX, scrollbarW + LAYOUT.RAIL_SCROLLBAR_PAD_PX);
-      const right = Math.max(
-        gutter,
-        Math.min(window.innerWidth - LAYOUT.RAIL_WIDTH_PX - 8, Math.round(window.innerWidth - r.right) + gutter)
-      );
+      const dotsBtn = findGeminiThreeDotsBtn();
+      let right;
+      if (dotsBtn) {
+        const dr = dotsBtn.getBoundingClientRect();
+        top = Math.max(LAYOUT.RAIL_TOP_PX, Math.round(dr.bottom) + 6);
+        const centerX = dr.left + dr.width / 2;
+        const desiredRight = Math.round(window.innerWidth - (centerX + LAYOUT.RAIL_WIDTH_PX / 2));
+        right = Math.max(
+          scrollbarW + 2,
+          Math.min(window.innerWidth - LAYOUT.RAIL_WIDTH_PX - 8, desiredRight)
+        );
+      } else {
+        const gutter = Math.max(LAYOUT.RAIL_RIGHT_GAP_PX, scrollbarW + LAYOUT.RAIL_SCROLLBAR_PAD_PX);
+        right = Math.max(
+          gutter,
+          Math.min(window.innerWidth - LAYOUT.RAIL_WIDTH_PX - 8, Math.round(window.innerWidth - r.right) + gutter)
+        );
+      }
       return { top, bottom, right, width: LAYOUT.RAIL_WIDTH_PX, compact: false, needsGutter: false };
     },
   });
@@ -980,6 +1019,41 @@
     let node = sendBtn.parentElement;
     for (let i = 0; i < LAYOUT.MAX_ANCESTOR_STEPS && node; i += 1, node = node.parentElement) {
       if (node.querySelector('textarea')) return node;
+    }
+    return null;
+  }
+
+  function findSearchAiAvatar() {
+    const vw = window.innerWidth;
+    const isAvatarBox = (el) => {
+      if (!(el instanceof HTMLElement) || !Dom.isVisible(el)) return false;
+      const r = el.getBoundingClientRect();
+      return r.top >= 0 && r.bottom <= 130 && r.left > vw * 0.6 &&
+        r.width >= 20 && r.width <= 64 && r.height >= 20 && r.height <= 64;
+    };
+
+    const selectors = [
+      'a[aria-label^="Google Account"]',
+      'a[href*="SignOutOptions"]',
+      '#gb a[aria-label*="Google Account"]',
+      '[data-ogsr-up] a[aria-label*="Google Account"]',
+      '#gb img[src*="googleusercontent.com"]',
+      'img[src*="googleusercontent.com"]',
+    ];
+    for (const sel of selectors) {
+      const matches = [...document.querySelectorAll(sel)].filter(isAvatarBox);
+      if (matches.length) {
+        return matches.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right)[0];
+      }
+    }
+
+    const imgs = [...document.querySelectorAll('img')].filter((img) => {
+      if (!isAvatarBox(img)) return false;
+      const r = img.getBoundingClientRect();
+      return Math.abs(r.width - r.height) <= 6 && r.right >= vw - 96;
+    });
+    if (imgs.length) {
+      return imgs.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right)[0];
     }
     return null;
   }
@@ -1071,8 +1145,21 @@
       }
 
       const scrollbarW = Math.max(0, window.innerWidth - document.documentElement.clientWidth);
-      const gutter = Math.max(LAYOUT.RAIL_RIGHT_GAP_PX, scrollbarW + LAYOUT.RAIL_SCROLLBAR_PAD_PX);
-      const railLeft = window.innerWidth - gutter - LAYOUT.RAIL_WIDTH_PX;
+      const avatar = findSearchAiAvatar();
+      let top = LAYOUT.RAIL_TOP_SEARCH_PX;
+      let right = Math.max(LAYOUT.RAIL_RIGHT_GAP_PX, scrollbarW + LAYOUT.RAIL_SCROLLBAR_PAD_PX);
+      if (avatar) {
+        const ar = avatar.getBoundingClientRect();
+        top = Math.max(44, Math.round(ar.bottom) + 10);
+        const centerX = ar.left + ar.width / 2;
+        const desiredRight = Math.round(window.innerWidth - (centerX + LAYOUT.RAIL_WIDTH_PX / 2));
+        right = Math.max(
+          scrollbarW + 4,
+          Math.min(window.innerWidth - LAYOUT.RAIL_WIDTH_PX - 8, desiredRight)
+        );
+      }
+
+      const railLeft = window.innerWidth - right - LAYOUT.RAIL_WIDTH_PX;
       // Scan all visible content lanes rather than querySelector's first (possibly hidden SPA) match.
       let maxRight = 0;
       for (const el of document.querySelectorAll('div[data-scope-id="turn"], [data-container-id="main-col"], [data-wf-rhs-wide="1"]')) {
@@ -1082,9 +1169,9 @@
       }
       const needsGutter = maxRight > railLeft - 8;
       return {
-        top: LAYOUT.RAIL_TOP_SEARCH_PX,
+        top,
         bottom,
-        right: gutter,
+        right,
         width: LAYOUT.RAIL_WIDTH_PX,
         compact: false,
         needsGutter,
@@ -1811,11 +1898,11 @@
     const observer = new MutationObserver(scheduleSync);
     observer.observe(document.body, { childList: true, subtree: true });
 
-    // Re-measure when companion scripts toggle root layout attributes (e.g., rhs:off/on).
+    // Re-measure when companion scripts toggle root layout attributes (e.g., rhs/declutter/aim-limit).
     const attrObserver = new MutationObserver(scheduleSync);
     attrObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['data-wf-hide-rhs', 'data-wf-has-rhs'],
+      attributeFilter: ['data-wf-hide-rhs', 'data-wf-has-rhs', 'data-wf-declutter', 'data-wf-aim-limit'],
     });
 
     window.addEventListener('popstate', scheduleSync);
