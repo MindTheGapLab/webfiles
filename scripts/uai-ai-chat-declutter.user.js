@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         UAI AI Chat Declutter
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.9
-// @description  Declutters Gemini and Google Search AI Mode: unified Declutter pill, Gemini wider reading lane + 10% wider chatbox, Search AI Mode RHS rail hide with pencil-aligned right border, Gemini zero-state declutter, inline Canvas auto-collapse, zero-DOM-injection default-folded code blocks, and expand/collapse chevrons on all tables.
+// @version      0.2.0
+// @description  Declutters Gemini and Google Search AI Mode: unified Declutter pill, harmonized centered wide reading lane + 10% wider chatbox across Gemini & AI Mode, RHS sources rail hide, Gemini zero-state declutter, inline Canvas auto-collapse, zero-DOM-injection default-folded code blocks, and expand/collapse chevrons on all tables.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
 // @match        https://www.google.com/aimode*
@@ -23,7 +23,7 @@
   if (window !== window.top) return;
 
   const META = Object.freeze({
-    VERSION: '0.1.9',
+    VERSION: '0.2.0',
     SCRIPT_KEY: '__wfSearchAiRhsToggle',
     STATUS_BAR_KEY: '__wfStatusBar',
     HOST_ID: 'wf-status-bar-host',
@@ -33,7 +33,6 @@
     GEMINI_HTML_ATTR: 'data-wf-declutter',
     SEARCH_HTML_ATTR: 'data-wf-hide-rhs',
     HAS_RHS_ATTR: 'data-wf-has-rhs',
-    AIM_LIMIT_ATTR: 'data-wf-aim-limit',
     TAG_DONE: 'wfRhsTagged',
     TAG_WRAP: 'wfRhsWrap',
     TAG_WIDE: 'wfRhsWide',
@@ -133,10 +132,6 @@
     DOCK_ANCESTOR_STEPS: 6,
     MIN_DOCK_GRID_COLS: 5,
     MIN_CONTENT_WIDTH_PX: 200,
-    AIM_DESKTOP_MIN_PX: 769,
-    AIM_MIN_TURN_CONTENT_PX: 480,
-    AIM_MIN_RIGHT_PAD_PX: 48,
-    AIM_FALLBACK_RIGHT_INSET_PX: 164,
   });
 
   const MOUNT_MODE = Object.freeze({
@@ -272,6 +267,17 @@
     '.bar::-webkit-scrollbar{display:none;}',
     '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
     '}',
+  ].join('');
+
+  // Deterministic flex order across scripts regardless of boot/fetch timing.
+  const PILL_ORDER_PATCH_ID = 'wf-pill-order-patch';
+  const PILL_ORDER_PATCH_CSS = [
+    '.pill{order:90;}',
+    '.pill[data-wf-pill-id="chat-usage"]{order:10;}',
+    '.pill[data-wf-pill-id="enter-guard"]{order:20;}',
+    '.pill[data-wf-pill-id="rhs-toggle"]{order:30;}',
+    '.pill[data-wf-pill-id="chat-nav"]{order:40;}',
+    '.pill[data-wf-pill-id="chat-nav-all"]{order:50;}',
   ].join('');
 
   // Zero-DOM-injection folding styles for code blocks & tables (shared across Gemini & Search AI Mode).
@@ -419,6 +425,7 @@
     if (!shadow) return;
     upsertShadowStyle(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
     upsertShadowStyle(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+    upsertShadowStyle(shadow, PILL_ORDER_PATCH_ID, PILL_ORDER_PATCH_CSS);
   }
 
   // Compatible with uai-ai-chat-enter-guard's shared window.__wfStatusBar contract.
@@ -450,6 +457,7 @@
     }
     upsertShadowStyle(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
     upsertShadowStyle(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+    upsertShadowStyle(shadow, PILL_ORDER_PATCH_ID, PILL_ORDER_PATCH_CSS);
 
     const handlers = new Map();
     const longPressHandlers = new Map();
@@ -970,8 +978,8 @@
   }
 
   // =========================================================================
-  // Branch B: Google Search AI Mode — RHS Rail, Pencil-Aligned Right Limit,
-  //           Code & Table Folding
+  // Branch B: Google Search AI Mode — RHS Rail Hide, Gemini-Harmonized
+  //           Centered Lane & +10% Wider Chatbox, Code & Table Folding
   // =========================================================================
   const SEL = Object.freeze({
     rhsCol: '[data-container-id="rhs-col"]',
@@ -983,12 +991,14 @@
   const SEARCH_STYLE_ID = 'wf-search-ai-rhs-style';
   const SEARCH_COPY = Object.freeze({
     HIDDEN_LABEL: 'Declutter',
-    HIDDEN_TITLE: 'Declutter active (RHS sources rail hidden, right border aligned to temp-chat button & code blocks auto-folded) — click for raw page',
+    HIDDEN_TITLE: 'Declutter active (RHS hidden, Gemini-matched centered lane & +10% chatbox, code blocks auto-folded) — click for raw page',
     SHOWN_LABEL: 'Declutter',
     SHOWN_TITLE: 'Declutter off (RHS sources rail visible & code blocks expanded) — click to declutter',
   });
 
   // Pure attribute selectors (zero :has() overhead during streaming mutations).
+  // Desktop proportions mirror Gemini's decluttered reference: centered lane (max 1080px, ~74% of main pane)
+  // and centered composer dock +10% wider (max 1188px, ~81% of main pane).
   const PAGE_CSS = /* css */ `
     html[${META.SEARCH_HTML_ATTR}="1"] [data-container-id="rhs-col"],
     html[${META.SEARCH_HTML_ATTR}="1"] [data-wf-rhs-wrap="1"] {
@@ -1003,15 +1013,30 @@
     html[${META.SEARCH_HTML_ATTR}="1"][${META.HAS_RHS_ATTR}="1"] [data-wf-rhs-wide="1"] > div {
       max-width: 100% !important;
     }
-    html[${META.SEARCH_HTML_ATTR}="1"][${META.HAS_RHS_ATTR}="1"] [data-wf-rhs-dock="1"] {
+    html[${META.SEARCH_HTML_ATTR}="1"] [data-wf-rhs-dock="1"] {
       grid-column: 2 / -2 !important;
       width: 100% !important;
       max-width: 100% !important;
       margin-right: 0 !important;
     }
-    html[${META.AIM_LIMIT_ATTR}="1"] div[data-scope-id="turn"] {
-      padding-right: var(--wf-aim-turn-pr, ${LAYOUT.AIM_FALLBACK_RIGHT_INSET_PX}px) !important;
-      box-sizing: border-box !important;
+    @media (min-width: 769px) {
+      html[${META.SEARCH_HTML_ATTR}="1"] {
+        --wf-aim-lane-w: min(1080px, 80%, calc(100% - 80px));
+        --wf-aim-box-w: min(1188px, 86%, calc(100% - 56px));
+      }
+      html[${META.SEARCH_HTML_ATTR}="1"] div[data-scope-id="turn"] {
+        width: var(--wf-aim-lane-w) !important;
+        max-width: var(--wf-aim-lane-w) !important;
+        margin-inline: auto !important;
+        box-sizing: border-box !important;
+      }
+      html[${META.SEARCH_HTML_ATTR}="1"] [data-wf-rhs-dock="1"] {
+        justify-self: center !important;
+        width: var(--wf-aim-box-w) !important;
+        max-width: var(--wf-aim-box-w) !important;
+        margin-inline: auto !important;
+        box-sizing: border-box !important;
+      }
     }
   `;
 
@@ -1029,122 +1054,6 @@
       if (node.querySelector('textarea')) return node;
     }
     return null;
-  }
-
-  function findSearchAiAvatar() {
-    const vw = window.innerWidth;
-    const isAvatarBox = (el) => {
-      if (!(el instanceof HTMLElement) || !isVisible(el)) return false;
-      const r = el.getBoundingClientRect();
-      return r.top >= 0 && r.bottom <= 130 && r.left > vw * 0.6 &&
-        r.width >= 20 && r.width <= 64 && r.height >= 20 && r.height <= 64;
-    };
-    const sels = [
-      'a[aria-label^="Google Account"]',
-      'a[href*="SignOutOptions"]',
-      '#gb a[aria-label*="Google Account"]',
-      '#gb img[src*="googleusercontent.com"]',
-      'img[src*="googleusercontent.com"]',
-    ];
-    for (const sel of sels) {
-      const matches = [...document.querySelectorAll(sel)].filter(isAvatarBox);
-      if (matches.length) {
-        return matches.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right)[0];
-      }
-    }
-    return null;
-  }
-
-  function findSearchAiTempChatBtn() {
-    const vw = window.innerWidth;
-    const isTopRightCtrl = (el) => {
-      if (!(el instanceof HTMLElement) || !isVisible(el)) return false;
-      const r = el.getBoundingClientRect();
-      return r.top >= 0 && r.bottom <= 120 && r.left > vw * 0.5 &&
-        r.width >= 18 && r.width <= 64 && r.height >= 18 && r.height <= 64;
-    };
-
-    const directSels = [
-      'button[aria-label*="Temporary" i]',
-      'a[aria-label*="Temporary" i]',
-      'button[data-tooltip*="Temporary" i]',
-      'a[data-tooltip*="Temporary" i]',
-      'button[title*="Temporary" i]',
-      'a[title*="Temporary" i]',
-      'button[aria-label*="temporár" i]',
-      'a[aria-label*="temporár" i]',
-      'button[aria-label*="Incognito" i]',
-      'a[aria-label*="Incognito" i]',
-    ];
-    for (const sel of directSels) {
-      const el = [...document.querySelectorAll(sel)].find(isTopRightCtrl);
-      if (el) return el;
-    }
-
-    // Geometric fallback: icon button immediately left of the 9-dots Google apps button.
-    const appsBtn = [
-      ...document.querySelectorAll(
-        'a[aria-label="Google apps"], button[aria-label="Google apps"], a[aria-label*="Google apps" i], #gb a[href*="about/products"], #gb a[role="button"][aria-expanded]'
-      ),
-    ].find(isTopRightCtrl);
-    if (appsBtn) {
-      const appsRect = appsBtn.getBoundingClientRect();
-      const leftOfApps = [...document.querySelectorAll('button, a')].filter((el) => {
-        if (el === appsBtn || !isTopRightCtrl(el)) return false;
-        const r = el.getBoundingClientRect();
-        return r.right <= appsRect.left - 2 && r.right >= appsRect.left - 96 &&
-          Math.abs((r.top + r.bottom) / 2 - (appsRect.top + appsRect.bottom) / 2) <= 24;
-      });
-      if (leftOfApps.length) {
-        return leftOfApps.sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right)[0];
-      }
-    }
-    return null;
-  }
-
-  function syncSearchRightLimit(hasVisibleRhs) {
-    const root = document.documentElement;
-    if (!root) return;
-    if (window.innerWidth < LAYOUT.AIM_DESKTOP_MIN_PX || hasVisibleRhs) {
-      setRootAttr(META.AIM_LIMIT_ATTR, false);
-      root.style.removeProperty('--wf-aim-turn-pr');
-      return;
-    }
-
-    const turnEl = [...document.querySelectorAll('div[data-scope-id="turn"]')].find(isVisible);
-    if (!(turnEl instanceof HTMLElement)) {
-      setRootAttr(META.AIM_LIMIT_ATTR, false);
-      return;
-    }
-
-    const turnRect = turnEl.getBoundingClientRect();
-    let targetRight = window.innerWidth - LAYOUT.AIM_FALLBACK_RIGHT_INSET_PX;
-    const tempBtn = findSearchAiTempChatBtn();
-    if (tempBtn) {
-      targetRight = Math.round(tempBtn.getBoundingClientRect().right);
-    } else {
-      const avatar = findSearchAiAvatar();
-      if (avatar) {
-        targetRight = Math.round(avatar.getBoundingClientRect().left - 74);
-      }
-    }
-
-    const rawPad = Math.round(turnRect.right - targetRight);
-    const maxPad = Math.max(
-      LAYOUT.AIM_MIN_RIGHT_PAD_PX,
-      Math.round(turnRect.width - LAYOUT.AIM_MIN_TURN_CONTENT_PX)
-    );
-    const clampedPad = Math.max(LAYOUT.AIM_MIN_RIGHT_PAD_PX, Math.min(maxPad, rawPad));
-    if (rawPad > 0) {
-      const nextVal = `${clampedPad}px`;
-      if (root.style.getPropertyValue('--wf-aim-turn-pr') !== nextVal) {
-        root.style.setProperty('--wf-aim-turn-pr', nextVal);
-      }
-      setRootAttr(META.AIM_LIMIT_ATTR, true);
-    } else {
-      setRootAttr(META.AIM_LIMIT_ATTR, false);
-      root.style.removeProperty('--wf-aim-turn-pr');
-    }
   }
 
   function isContentSibling(el) {
@@ -1322,24 +1231,22 @@
     const active = isAiModeActive();
     if (!active) {
       applyRootFlags(false);
-      syncSearchRightLimit(true);
       window[META.STATUS_BAR_KEY]?.removePill(META.PILL_ID);
       return;
     }
     const rhsNodes = [...document.querySelectorAll(SEL.rhsCol)];
     const hasRhs = rhsNodes.length > 0;
+    const hasTurns = Boolean(document.querySelector('div[data-scope-id="turn"]'));
     injectStyleOnce(SEARCH_STYLE_ID, PAGE_CSS);
     injectStyleOnce(FOLD_STYLE_ID, FOLD_CSS);
     applyRootFlags(hasRhs);
     if (hasRhs) {
       tagRhsLayouts();
-      tagComposerDock();
     }
-    const hasVisibleRhs = !state.hidden && rhsNodes.some(isVisible);
-    syncSearchRightLimit(hasVisibleRhs);
+    tagComposerDock();
     const codeCount = enhanceSearchCodeBlocks();
     enhanceTables('div[data-scope-id="turn"] table', SEL.rhsCol);
-    renderSearchPill(hasRhs || codeCount > 0);
+    renderSearchPill(hasRhs || hasTurns || codeCount > 0);
   }
 
   // Apply root flag + pre-paint stylesheet at document-start when URL is already AI Mode.
@@ -1376,7 +1283,6 @@
     const observer = new MutationObserver(scheduleSync);
     observer.observe(document.body, { childList: true, subtree: true });
     window.addEventListener('popstate', syncSearch);
-    window.addEventListener('resize', scheduleSync, { passive: true });
     syncSearch();
   }
 
