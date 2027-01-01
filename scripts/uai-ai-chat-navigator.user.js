@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         UAI AI Chat Navigator (Minimap)
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.6
-// @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, intra-turn section navigation, and one-shot full-history loader for Gemini and Google Search AI Mode.
+// @version      0.1.7
+// @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, intra-turn section navigation, Search AI Mode gutter clearance, and one-shot full-history loader for Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
 // @match        https://www.google.com/aimode*
@@ -26,7 +26,7 @@
   // Pillar 1: Constants, Layout & Shadow DOM Styles
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.1.6',
+    VERSION: '0.1.7',
     SCRIPT_KEY: '__wfChatNavigator',
     STATUS_BAR_KEY: '__wfStatusBar',
     STATUS_HOST_ID: 'wf-status-bar-host',
@@ -34,9 +34,80 @@
     PILL_ID: 'chat-nav',
     ALL_PILL_ID: 'chat-nav-all',
     STORAGE_KEY: 'wf:chat-nav:enabled',
+    NAV_RAIL_ATTR: 'data-wf-nav-rail',
   });
 
   if (window[META.SCRIPT_KEY]) return;
+
+  // =========================================================================
+  // Shared Cross-Script Telemetry Bus (window.__wfLog)
+  // =========================================================================
+  function getOrCreateWfLog() {
+    if (window.__wfLog && window.__wfLog.__v >= 1) return window.__wfLog;
+    const LEVEL_KEY = 'wf:log:level';
+    const RANKS = Object.freeze({ silent: 0, warn: 1, info: 2, debug: 3 });
+    const MAX_ENTRIES = 200;
+    const buf = [];
+
+    const readLevel = () => {
+      try {
+        const v = localStorage.getItem(LEVEL_KEY);
+        return v && Object.prototype.hasOwnProperty.call(RANKS, v) ? v : 'info';
+      } catch {
+        return 'info';
+      }
+    };
+
+    let level = readLevel();
+
+    const emit = (lvl, scope, event, data) => {
+      const entry = {
+        ts: new Date().toISOString(),
+        t: Math.round(performance.now()),
+        lvl,
+        scope,
+        event,
+        data: data === undefined ? null : data,
+      };
+      buf.push(entry);
+      if (buf.length > MAX_ENTRIES) buf.shift();
+      if (RANKS[lvl] > RANKS[level]) return;
+      const fn = lvl === 'warn' ? console.warn : (lvl === 'debug' ? console.debug : console.info);
+      if (data === undefined) fn(`[wf:${scope}] ${event}`);
+      else fn(`[wf:${scope}] ${event}`, data);
+    };
+
+    const api = Object.freeze({
+      __v: 1,
+      get level() { return level; },
+      setLevel(next) {
+        if (!Object.prototype.hasOwnProperty.call(RANKS, next)) return level;
+        level = next;
+        try { localStorage.setItem(LEVEL_KEY, next); } catch { /* ignore */ }
+        return level;
+      },
+      scope(name) {
+        return Object.freeze({
+          warn: (ev, d) => emit('warn', name, ev, d),
+          info: (ev, d) => emit('info', name, ev, d),
+          debug: (ev, d) => emit('debug', name, ev, d),
+        });
+      },
+      tail(n = 30) { return buf.slice(-n); },
+      dump() { return buf.slice(); },
+      clear() { buf.length = 0; },
+      copy() {
+        const txt = JSON.stringify(buf, null, 2);
+        try { navigator.clipboard?.writeText(txt); } catch { /* ignore */ }
+        return txt;
+      },
+    });
+
+    try { window.__wfLog = api; } catch { /* isolated world */ }
+    return api;
+  }
+
+  const log = getOrCreateWfLog().scope('navigator');
 
   const TIMING = Object.freeze({
     OBSERVER_DEBOUNCE_MS: 280,
@@ -71,6 +142,7 @@
     MOBILE_BREAKPOINT_PX: 600,
     RAIL_WIDTH_MOBILE_PX: 24,
     RAIL_RIGHT_MOBILE_PX: 2,
+    SEARCH_GUTTER_PAD_PX: 48,
     MAX_ANCESTOR_STEPS: 10,
   });
 
@@ -154,6 +226,7 @@
   const STATUS_BAR_CSS = /* css */ `
     :host {
       all: initial;
+      container-type: inline-size;
       --wf-bg: rgba(24, 24, 27, 0.88);
       --wf-bg-warn: rgba(69, 10, 10, 0.9);
       --wf-border: rgba(255, 255, 255, 0.14);
@@ -214,11 +287,16 @@
   `;
 
   const PILL_NOWRAP_PATCH_ID = 'wf-pill-nowrap-patch';
-  const PILL_NOWRAP_PATCH_CSS = '.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
+  const PILL_NOWRAP_PATCH_CSS = ':host{container-type:inline-size;}.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
 
   const PILL_MOBILE_PATCH_ID = 'wf-pill-mobile-patch';
   const PILL_MOBILE_PATCH_CSS = [
     '@media (max-width: 600px), (pointer: coarse) {',
+    '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
+    '.bar::-webkit-scrollbar{display:none;}',
+    '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
+    '}',
+    '@container (max-width: 460px) {',
     '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
     '.bar::-webkit-scrollbar{display:none;}',
     '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
@@ -230,6 +308,15 @@
     `.pill[data-wf-pill-id="${META.ALL_PILL_ID}"][data-state="ok"]{cursor:default;}`,
     `.pill[data-wf-pill-id="${META.ALL_PILL_ID}"][aria-disabled="true"]{opacity:0.48;cursor:not-allowed;}`,
   ].join('');
+
+  const SEARCH_GUTTER_STYLE_ID = 'wf-nav-search-gutter-style';
+  const SEARCH_GUTTER_CSS = /* css */ `
+    html[${META.NAV_RAIL_ATTR}="1"] div[data-scope-id="turn"],
+    html[${META.NAV_RAIL_ATTR}="1"] [data-wf-rhs-wide="1"] {
+      padding-right: ${LAYOUT.SEARCH_GUTTER_PAD_PX}px !important;
+      box-sizing: border-box !important;
+    }
+  `;
 
   const GEMINI_STOP_SEL = 'gem-icon-button.send-button.stop, button[aria-label="Stop response"], mat-icon[fonticon="stop"]';
 
@@ -248,7 +335,7 @@
       height: 100%;
       user-select: none;
       -webkit-user-select: none;
-      pointer-events: auto;
+      pointer-events: none;
     }
     .cap-btn {
       flex: 0 0 auto;
@@ -263,6 +350,7 @@
       align-items: center;
       justify-content: center;
       cursor: pointer;
+      pointer-events: auto;
       transition: color 120ms ease, background 120ms ease;
     }
     .cap-btn:hover {
@@ -290,9 +378,10 @@
     .track {
       position: relative;
       flex: 1 1 auto;
-      width: 100%;
-      margin: 4px 0;
+      width: 14px;
+      margin: 4px auto;
       cursor: pointer;
+      pointer-events: auto;
       touch-action: none;
     }
     .line {
@@ -315,6 +404,7 @@
       border-radius: 999px;
       background: rgba(161, 161, 170, 0.38);
       cursor: grab;
+      pointer-events: auto;
       z-index: 1;
       transition: background 120ms ease, width 120ms ease;
     }
@@ -336,7 +426,7 @@
       position: absolute;
       left: 50%;
       transform: translate(-50%, -50%);
-      width: 36px;
+      width: 28px;
       height: 22px;
       padding: 0;
       border: none;
@@ -458,7 +548,8 @@
     }
     :host([data-compact="1"]) .cap-btn { width: 20px; height: 20px; }
     :host([data-compact="1"]) .cap-btn svg { width: 12px; height: 12px; }
-    :host([data-compact="1"]) .item { width: 24px; height: 20px; }
+    :host([data-compact="1"]) .track { width: 10px; }
+    :host([data-compact="1"]) .item { width: 22px; height: 20px; }
     :host([data-compact="1"]) .capsule { width: 6px; height: 10px; }
     :host([data-compact="1"]) .item[data-active="1"] .capsule { width: 8px; height: 14px; }
     :host([data-compact="1"]) .handle { width: 6px; }
@@ -520,6 +611,15 @@
       const text = (raw || '').replace(/\s+/g, ' ').trim();
       if (!text) return '';
       return text.length > maxLen ? `${text.slice(0, maxLen - 1).trimEnd()}…` : text;
+    },
+    setRootAttr(name, enabled) {
+      const root = document.documentElement;
+      if (!root) return;
+      if (enabled) {
+        if (root.getAttribute(name) !== '1') root.setAttribute(name, '1');
+      } else if (root.hasAttribute(name)) {
+        root.removeAttribute(name);
+      }
     },
     makeChevronSvg(direction) {
       const ns = 'http://www.w3.org/2000/svg';
@@ -841,6 +941,7 @@
           right: LAYOUT.RAIL_RIGHT_MOBILE_PX,
           width: LAYOUT.RAIL_WIDTH_MOBILE_PX,
           compact: true,
+          needsGutter: false,
         };
       }
       const scrollbarW = Math.max(0, scroller.offsetWidth - scroller.clientWidth);
@@ -849,7 +950,7 @@
         gutter,
         Math.min(window.innerWidth - LAYOUT.RAIL_WIDTH_PX - 8, Math.round(window.innerWidth - r.right) + gutter)
       );
-      return { top, bottom, right, width: LAYOUT.RAIL_WIDTH_PX, compact: false };
+      return { top, bottom, right, width: LAYOUT.RAIL_WIDTH_PX, compact: false, needsGutter: false };
     },
   });
 
@@ -920,7 +1021,9 @@
     isChatRoute() {
       return isSearchAiUrl() || Boolean(findSearchAiPlate());
     },
-    ensurePageStyles() {},
+    ensurePageStyles() {
+      Dom.injectStyleOnce(SEARCH_GUTTER_STYLE_ID, SEARCH_GUTTER_CSS);
+    },
     getStatusBarMount() {
       const plate = findSearchAiPlate();
       if (Dom.isLayoutBox(plate)) return { parent: plate, mode: MOUNT_MODE.BELOW_OVERLAY };
@@ -940,28 +1043,42 @@
       }));
     },
     getRailRect() {
+      let bottom = LAYOUT.RAIL_BOTTOM_PX;
+      const plate = findSearchAiPlate();
+      if (plate instanceof HTMLElement && Dom.isVisible(plate)) {
+        const pr = plate.getBoundingClientRect();
+        // Always clear the bottom composer plate (mic / send icons) on both desktop and mobile.
+        bottom = Math.max(bottom, Math.round(window.innerHeight - pr.top) + 10);
+      }
+
       if (window.innerWidth <= LAYOUT.MOBILE_BREAKPOINT_PX) {
-        let bottom = LAYOUT.RAIL_BOTTOM_PX;
-        const plate = findSearchAiPlate();
-        if (plate instanceof HTMLElement && Dom.isVisible(plate)) {
-          bottom = Math.max(bottom, Math.round(window.innerHeight - plate.getBoundingClientRect().top) + 8);
-        }
         return {
           top: LAYOUT.RAIL_TOP_SEARCH_PX,
           bottom,
           right: LAYOUT.RAIL_RIGHT_MOBILE_PX,
           width: LAYOUT.RAIL_WIDTH_MOBILE_PX,
           compact: true,
+          needsGutter: false,
         };
       }
+
       const scrollbarW = Math.max(0, window.innerWidth - document.documentElement.clientWidth);
       const gutter = Math.max(LAYOUT.RAIL_RIGHT_GAP_PX, scrollbarW + LAYOUT.RAIL_SCROLLBAR_PAD_PX);
+      const railLeft = window.innerWidth - gutter - LAYOUT.RAIL_WIDTH_PX;
+      const contentEl = document.querySelector('[data-container-id="main-col"]') ||
+        document.querySelector('div[data-scope-id="turn"]');
+      let needsGutter = false;
+      if (contentEl instanceof HTMLElement && Dom.isVisible(contentEl)) {
+        const cr = contentEl.getBoundingClientRect();
+        needsGutter = cr.right > railLeft - 6;
+      }
       return {
         top: LAYOUT.RAIL_TOP_SEARCH_PX,
-        bottom: LAYOUT.RAIL_BOTTOM_PX,
+        bottom,
         right: gutter,
         width: LAYOUT.RAIL_WIDTH_PX,
         compact: false,
+        needsGutter,
       };
     },
   });
@@ -1053,6 +1170,7 @@
     }
     const routeKey = getRouteKey();
     if (routeKey !== lastRouteKey || !(scroller instanceof HTMLElement) || !scroller.isConnected) {
+      log.info('hydrate-abort', { reason: 'route-or-scroller-changed' });
       stopHydration(true, false);
       renderAllPill(false);
       return;
@@ -1071,6 +1189,7 @@
     hydrateSteps += 1;
     if (hydrateIdleMs >= TIMING.LOAD_ALL_SETTLE_MS || hydrateSteps >= TIMING.LOAD_ALL_MAX_STEPS) {
       hydratedRouteKey = routeKey;
+      log.info('hydrate-done', { turns: turnCount, steps: hydrateSteps });
       stopHydration(true, true);
       sync();
       return;
@@ -1096,6 +1215,7 @@
     lastHydrateCount = adapter.getTurns(currentScroller).length;
     lastHydrateHeight = currentScroller.scrollHeight;
     hydrateIdleMs = 0;
+    log.info('hydrate-start', { initialTurns: lastHydrateCount, atBottom: savedWasAtBottom });
     renderAllPill(true);
     currentScroller.scrollTo({ top: 0, behavior: 'instant' });
     hydrateTimer = setTimeout(scheduleHydrationStep, TIMING.LOAD_ALL_STEP_MS);
@@ -1148,6 +1268,7 @@
   function removeRail() {
     clearTimeout(popoverHideTimer);
     state.hoveredIndex = -1;
+    Dom.setRootAttr(META.NAV_RAIL_ATTR, false);
     const existing = document.getElementById(META.RAIL_HOST_ID);
     if (existing) existing.remove();
     railEls = null;
@@ -1289,6 +1410,7 @@
     railEls.host.style.right = `${rect.right}px`;
     railEls.host.style.width = `${rect.width ?? LAYOUT.RAIL_WIDTH_PX}px`;
     railEls.host.dataset.compact = rect.compact ? '1' : '0';
+    Dom.setRootAttr(META.NAV_RAIL_ATTR, Boolean(rect.needsGutter));
   }
 
   function hidePopoverNow() {
@@ -1515,16 +1637,21 @@
   function onPillToggle() {
     state.enabled = !state.enabled;
     Storage.writeBool(META.STORAGE_KEY, state.enabled);
+    log.info('toggle', { enabled: state.enabled, adapter: adapter.id });
     sync();
   }
 
   function onAllPillClick(ev) {
     if (state.hydrating) {
+      log.info('hydrate-cancel');
       stopHydration(true, true);
       renderAllPill(true);
       return;
     }
-    if (isGeminiStreaming()) return;
+    if (isGeminiStreaming()) {
+      log.debug('hydrate-blocked-streaming');
+      return;
+    }
     const loaded = hydratedRouteKey === getRouteKey();
     if (loaded && !ev?.shiftKey) return;
     hydratedRouteKey = null;
@@ -1533,6 +1660,7 @@
 
   function onAllPillForceRecheck() {
     if (state.hydrating || isGeminiStreaming()) return;
+    log.info('hydrate-force-recheck');
     hydratedRouteKey = null;
     startHydration();
   }
@@ -1599,6 +1727,7 @@
       lastRouteKey = routeKey;
       hydratedRouteKey = null;
       if (state.hydrating) stopHydration(true, false);
+      log.debug('route-change', { adapter: adapter.id, route: routeKey });
     }
 
     if (!adapter.isChatRoute()) {
@@ -1652,6 +1781,13 @@
   }
 
   function boot() {
+    log.info('boot', {
+      v: META.VERSION,
+      adapter: adapter.id,
+      enabled: state.enabled,
+      vp: `${window.innerWidth}x${window.innerHeight}`,
+    });
+
     let timer = null;
     const scheduleSync = () => {
       clearTimeout(timer);

@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         UAI AI Chat Declutter
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.6
-// @description  Declutters AI chat interfaces: hides Google Search AI Mode's RHS rail by default (expanding reading lane & composer dock), hides Gemini zero-state hero greeting & suggestions, and enforces collapse-by-default for collapsible elements (starting with Gemini inline Canvas previews).
+// @version      0.1.7
+// @description  Declutters Gemini and Google Search AI Mode: unified Declutter pill, RHS sources rail hide + full-width lane, Gemini zero-state declutter, inline Canvas auto-collapse, zero-DOM-injection default-folded code blocks, and expand/collapse chevrons on all tables.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
 // @match        https://www.google.com/aimode*
@@ -23,14 +23,15 @@
   if (window !== window.top) return;
 
   const META = Object.freeze({
-    VERSION: '0.1.6',
+    VERSION: '0.1.7',
     SCRIPT_KEY: '__wfSearchAiRhsToggle',
     STATUS_BAR_KEY: '__wfStatusBar',
     HOST_ID: 'wf-status-bar-host',
-    STYLE_ID: 'wf-search-ai-rhs-style',
     PILL_ID: 'rhs-toggle',
-    STORAGE_KEY: 'wf:search-ai:hide-rhs',
-    HTML_ATTR: 'data-wf-hide-rhs',
+    GEMINI_STORAGE_KEY: 'wf:gemini:declutter',
+    SEARCH_STORAGE_KEY: 'wf:search-ai:hide-rhs',
+    GEMINI_HTML_ATTR: 'data-wf-declutter',
+    SEARCH_HTML_ATTR: 'data-wf-hide-rhs',
     HAS_RHS_ATTR: 'data-wf-has-rhs',
     TAG_DONE: 'wfRhsTagged',
     TAG_WRAP: 'wfRhsWrap',
@@ -46,141 +47,86 @@
 
   if (!IS_GEMINI && !IS_SEARCH_AI_HOST) return;
 
+  // =========================================================================
+  // Shared Cross-Script Telemetry Bus (window.__wfLog)
+  // =========================================================================
+  function getOrCreateWfLog() {
+    if (window.__wfLog && window.__wfLog.__v >= 1) return window.__wfLog;
+    const LEVEL_KEY = 'wf:log:level';
+    const RANKS = Object.freeze({ silent: 0, warn: 1, info: 2, debug: 3 });
+    const MAX_ENTRIES = 200;
+    const buf = [];
+
+    const readLevel = () => {
+      try {
+        const v = localStorage.getItem(LEVEL_KEY);
+        return v && Object.prototype.hasOwnProperty.call(RANKS, v) ? v : 'info';
+      } catch {
+        return 'info';
+      }
+    };
+
+    let level = readLevel();
+
+    const emit = (lvl, scope, event, data) => {
+      const entry = {
+        ts: new Date().toISOString(),
+        t: Math.round(performance.now()),
+        lvl,
+        scope,
+        event,
+        data: data === undefined ? null : data,
+      };
+      buf.push(entry);
+      if (buf.length > MAX_ENTRIES) buf.shift();
+      if (RANKS[lvl] > RANKS[level]) return;
+      const fn = lvl === 'warn' ? console.warn : (lvl === 'debug' ? console.debug : console.info);
+      if (data === undefined) fn(`[wf:${scope}] ${event}`);
+      else fn(`[wf:${scope}] ${event}`, data);
+    };
+
+    const api = Object.freeze({
+      __v: 1,
+      get level() { return level; },
+      setLevel(next) {
+        if (!Object.prototype.hasOwnProperty.call(RANKS, next)) return level;
+        level = next;
+        try { localStorage.setItem(LEVEL_KEY, next); } catch { /* ignore */ }
+        return level;
+      },
+      scope(name) {
+        return Object.freeze({
+          warn: (ev, d) => emit('warn', name, ev, d),
+          info: (ev, d) => emit('info', name, ev, d),
+          debug: (ev, d) => emit('debug', name, ev, d),
+        });
+      },
+      tail(n = 30) { return buf.slice(-n); },
+      dump() { return buf.slice(); },
+      clear() { buf.length = 0; },
+      copy() {
+        const txt = JSON.stringify(buf, null, 2);
+        try { navigator.clipboard?.writeText(txt); } catch { /* ignore */ }
+        return txt;
+      },
+    });
+
+    try { window.__wfLog = api; } catch { /* isolated world */ }
+    return api;
+  }
+
+  const log = getOrCreateWfLog().scope('declutter');
+
   const TIMING = Object.freeze({
     OBSERVER_DEBOUNCE_MS: 250,
     LONG_PRESS_MS: 600,
-  });
-
-  // =========================================================================
-  // Branch A: Gemini — Collapse-by-Default Doctrine & Zero-State Declutter
-  // Rule: Anything collapsible starts collapsed by default; manual re-opens
-  // are respected via per-host WeakSet tracking + trusted click detection.
-  // =========================================================================
-  if (IS_GEMINI) {
-    const GEMINI_ROUTE_RE = /^(?:\/u\/\d+)?(?:\/(?:app|notebook|students|scheduled)(?:\/.*)?|\/)?$/;
-    const GEMINI_ZERO_STATE_STYLE_ID = 'wf-gemini-zero-state-declutter';
-    const GEMINI_ZERO_STATE_CSS = /* css */ `
-      div.top-section-container.visible-primary-message.lm-centered,
-      div.modular-zero-state-container:nth-of-type(2):not(:has(input-area-v2, rich-textarea, [contenteditable="true"])) {
-        display: none !important;
-      }
-    `;
-
-    function injectGeminiZeroStateStyle() {
-      if (document.getElementById(GEMINI_ZERO_STATE_STYLE_ID)) return;
-      const parent = document.head || document.documentElement;
-      if (!parent) return;
-      const style = document.createElement('style');
-      style.id = GEMINI_ZERO_STATE_STYLE_ID;
-      style.textContent = GEMINI_ZERO_STATE_CSS;
-      parent.appendChild(style);
-    }
-
-    // Apply zero-state declutter CSS at document-start to prevent first-paint flicker.
-    injectGeminiZeroStateStyle();
-
-    const GEMINI_COLLAPSE_RULES = Object.freeze([
-      Object.freeze({
-        id: 'inline-canvas-preview',
-        hostSelector: 'immersive-entry-chip',
-        expandedSelector: 'inline-preview',
-        busySelector: '[aria-busy="true"]',
-        closeSelector: 'gem-icon-button[fonticonname="close"] button, button[aria-label="Close"]',
-      }),
-    ]);
-
-    const handledHosts = new WeakSet();
-    const state = {
-      site: 'gemini',
-      collapsedCount: 0,
-    };
-
-    function isEditable(el) {
-      if (!(el instanceof HTMLElement)) return false;
-      const tag = el.tagName;
-      return tag === 'TEXTAREA' || tag === 'INPUT' || el.isContentEditable;
-    }
-
-    function collapseExpandedElements() {
-      if (!document.body || !GEMINI_ROUTE_RE.test(location.pathname)) return;
-      for (const rule of GEMINI_COLLAPSE_RULES) {
-        const hosts = document.querySelectorAll(rule.hostSelector);
-        for (const host of hosts) {
-          if (!(host instanceof HTMLElement) || handledHosts.has(host)) continue;
-          const expanded = host.querySelector(rule.expandedSelector);
-          if (!(expanded instanceof HTMLElement)) continue;
-          if (rule.busySelector && expanded.querySelector(rule.busySelector)) continue;
-          const closeBtn = expanded.querySelector(rule.closeSelector);
-          if (!(closeBtn instanceof HTMLButtonElement)) continue;
-          if (closeBtn.disabled || closeBtn.getAttribute('aria-disabled') === 'true') continue;
-
-          const prevFocus = isEditable(document.activeElement) ? document.activeElement : null;
-          handledHosts.add(host);
-          closeBtn.click();
-          state.collapsedCount += 1;
-          if (prevFocus && prevFocus.isConnected && document.activeElement !== prevFocus) {
-            try { prevFocus.focus({ preventScroll: true }); } catch { /* ignore */ }
-          }
-        }
-      }
-    }
-
-    function bootGemini() {
-      injectGeminiZeroStateStyle();
-
-      // Never re-collapse a host the user explicitly clicked (e.g., clicking "Open").
-      document.addEventListener('click', (ev) => {
-        if (!ev.isTrusted || !(ev.target instanceof Element)) return;
-        for (const rule of GEMINI_COLLAPSE_RULES) {
-          const host = ev.target.closest(rule.hostSelector);
-          if (host) handledHosts.add(host);
-        }
-      }, { capture: true, passive: true });
-
-      let timer = null;
-      const scheduleSync = () => {
-        clearTimeout(timer);
-        timer = setTimeout(collapseExpandedElements, TIMING.OBSERVER_DEBOUNCE_MS);
-      };
-
-      const observer = new MutationObserver(scheduleSync);
-      observer.observe(document.body, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ['aria-busy'],
-      });
-      window.addEventListener('popstate', scheduleSync);
-      collapseExpandedElements();
-    }
-
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', bootGemini, { once: true });
-    } else {
-      bootGemini();
-    }
-
-    window[META.SCRIPT_KEY] = Object.freeze({
-      version: META.VERSION,
-      state,
-      sync: collapseExpandedElements,
-    });
-    return;
-  }
-
-  // =========================================================================
-  // Branch B: Google Search AI Mode — RHS Rail Toggle & Full-Width Lane
-  // =========================================================================
-  const SEL = Object.freeze({
-    rhsCol: '[data-container-id="rhs-col"]',
-    untaggedRhsCol: '[data-container-id="rhs-col"]:not([data-wf-rhs-tagged])',
-    sendBtn: 'button[data-xid="input-plate-send-button"]',
   });
 
   const LAYOUT = Object.freeze({
     HOST_Z_INDEX: 100,
     EMBEDDED_Z_INDEX: 1,
     BAR_HEIGHT_PX: 32,
+    DISCLAIMER_INNER_PX: 28,
     FALLBACK_BOTTOM_PX: 6,
     MAX_ANCESTOR_STEPS: 10,
     DOCK_ANCESTOR_STEPS: 6,
@@ -249,39 +195,10 @@
     ].join(';'),
   });
 
-  const COPY = Object.freeze({
-    HIDDEN_LABEL: 'Declutter',
-    HIDDEN_TITLE: 'Declutter active (RHS sources rail hidden) — click to show raw page',
-    SHOWN_LABEL: 'Declutter',
-    SHOWN_TITLE: 'Declutter off (RHS sources rail visible) — click to hide',
-  });
-
-  // Pure attribute selectors (zero :has() overhead during streaming mutations).
-  const PAGE_CSS = /* css */ `
-    html[${META.HTML_ATTR}="1"] [data-container-id="rhs-col"],
-    html[${META.HTML_ATTR}="1"] [data-wf-rhs-wrap="1"] {
-      display: none !important;
-    }
-    html[${META.HTML_ATTR}="1"][${META.HAS_RHS_ATTR}="1"] [data-wf-rhs-wide="1"] {
-      width: 100% !important;
-      max-width: 100% !important;
-      flex: 1 1 0% !important;
-      min-width: 0 !important;
-    }
-    html[${META.HTML_ATTR}="1"][${META.HAS_RHS_ATTR}="1"] [data-wf-rhs-wide="1"] > div {
-      max-width: 100% !important;
-    }
-    html[${META.HTML_ATTR}="1"][${META.HAS_RHS_ATTR}="1"] [data-wf-rhs-dock="1"] {
-      grid-column: 2 / -2 !important;
-      width: 100% !important;
-      max-width: 100% !important;
-      margin-right: 0 !important;
-    }
-  `;
-
   const STATUS_BAR_CSS = /* css */ `
     :host {
       all: initial;
+      container-type: inline-size;
       --wf-bg: rgba(24, 24, 27, 0.88);
       --wf-bg-warn: rgba(69, 10, 10, 0.9);
       --wf-border: rgba(255, 255, 255, 0.14);
@@ -342,7 +259,7 @@
   `;
 
   const PILL_NOWRAP_PATCH_ID = 'wf-pill-nowrap-patch';
-  const PILL_NOWRAP_PATCH_CSS = '.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
+  const PILL_NOWRAP_PATCH_CSS = ':host{container-type:inline-size;}.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
 
   const PILL_MOBILE_PATCH_ID = 'wf-pill-mobile-patch';
   const PILL_MOBILE_PATCH_CSS = [
@@ -351,7 +268,83 @@
     '.bar::-webkit-scrollbar{display:none;}',
     '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
     '}',
+    '@container (max-width: 460px) {',
+    '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
+    '.bar::-webkit-scrollbar{display:none;}',
+    '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
+    '}',
   ].join('');
+
+  // Zero-DOM-injection folding styles for code blocks & tables (shared across Gemini & Search AI Mode).
+  const FOLD_STYLE_ID = 'wf-declutter-fold-style';
+  const FOLD_CSS = /* css */ `
+    /* Gemini code blocks */
+    code-block[data-wf-code-folded="1"] pre {
+      display: none !important;
+    }
+    code-block[data-wf-code-folded] .code-block-decoration {
+      cursor: pointer;
+      user-select: none;
+    }
+    code-block[data-wf-code-folded="0"] .code-block-decoration > span:first-child::before {
+      content: "▾ ";
+      opacity: 0.75;
+    }
+    code-block[data-wf-code-folded="1"] .code-block-decoration > span:first-child::before {
+      content: "▸ ";
+      opacity: 0.9;
+    }
+
+    /* Search AI Mode code blocks (keeps .iMHp6c Copy footer visible) */
+    .aiModeUiCodeBlock__Container[data-wf-code-folded="1"] [data-wf-code-body="1"] {
+      display: none !important;
+    }
+    .aiModeUiCodeBlock__Container[data-wf-code-folded] [data-wf-code-hdr="1"] {
+      cursor: pointer;
+      user-select: none;
+    }
+    .aiModeUiCodeBlock__Container[data-wf-code-folded="0"] [data-wf-code-lbl="1"]::before {
+      content: "▾ ";
+      opacity: 0.75;
+    }
+    .aiModeUiCodeBlock__Container[data-wf-code-folded="1"] [data-wf-code-lbl="1"]::before {
+      content: "▸ ";
+      opacity: 0.9;
+    }
+
+    /* Code block line-count meta badge */
+    [data-wf-code-meta]::after {
+      content: "  ·  " attr(data-wf-code-meta);
+      opacity: 0.6;
+      font-size: 0.85em;
+      font-weight: 400;
+    }
+
+    /* Tables (all tables on Gemini & Search AI Mode; top-left chevron clears right-edge Navigator) */
+    table[data-wf-table-folded="1"][data-wf-table-mode="thead"] tbody {
+      display: none !important;
+    }
+    table[data-wf-table-folded="1"][data-wf-table-mode="first-row"] tr:not([data-wf-table-hdr="1"]) {
+      display: none !important;
+    }
+    table[data-wf-table-folded] [data-wf-table-hdr="1"] {
+      cursor: pointer;
+    }
+    table[data-wf-table-folded="0"] [data-wf-table-meta]::before {
+      content: "▾ ";
+      opacity: 0.75;
+    }
+    table[data-wf-table-folded="1"] [data-wf-table-meta]::before {
+      content: "▸ ";
+      opacity: 0.9;
+    }
+    table[data-wf-table-folded] [data-wf-table-meta]::after {
+      content: " (" attr(data-wf-table-meta) ")";
+      opacity: 0.55;
+      font-size: 0.85em;
+      font-weight: 400;
+    }
+  `;
 
   function readBool(key, fallback) {
     try {
@@ -368,20 +361,32 @@
     } catch { /* ignore storage restrictions */ }
   }
 
-  function isSearchAiUrl() {
-    if (location.pathname.startsWith('/aimode')) return true;
-    const params = new URLSearchParams(location.search);
-    return params.get('udm') === '50' || params.get('atvm') === '1';
+  function setRootAttr(name, enabled) {
+    const root = document.documentElement;
+    if (!root) return;
+    if (enabled) {
+      if (root.getAttribute(name) !== '1') root.setAttribute(name, '1');
+    } else if (root.hasAttribute(name)) {
+      root.removeAttribute(name);
+    }
   }
 
-  function findSearchAiPlate() {
-    const sendBtn = document.querySelector(SEL.sendBtn);
-    if (!sendBtn) return null;
-    let node = sendBtn.parentElement;
-    for (let i = 0; i < LAYOUT.MAX_ANCESTOR_STEPS && node; i += 1, node = node.parentElement) {
-      if (node.querySelector('textarea')) return node;
-    }
-    return null;
+  function injectStyleOnce(id, cssText) {
+    if (!cssText || document.getElementById(id)) return;
+    const parent = document.head || document.documentElement;
+    if (!parent) return;
+    const style = document.createElement('style');
+    style.id = id;
+    style.textContent = cssText;
+    parent.appendChild(style);
+  }
+
+  function injectShadowStyleOnce(shadow, id, cssText) {
+    if (!shadow || shadow.getElementById(id)) return;
+    const patch = document.createElement('style');
+    patch.id = id;
+    patch.textContent = cssText;
+    shadow.appendChild(patch);
   }
 
   function isLayoutBox(el) {
@@ -398,40 +403,6 @@
     if (s.display === 'none' || s.visibility === 'hidden' || s.visibility === 'collapse') return false;
     const op = parseFloat(s.opacity);
     return Number.isNaN(op) || op > 0;
-  }
-
-  function isContentSibling(el) {
-    if (!(el instanceof HTMLElement) || el.tagName !== 'DIV') return false;
-    if (getComputedStyle(el).display === 'none') return false;
-    const r = el.getBoundingClientRect();
-    if (r.width >= LAYOUT.MIN_CONTENT_WIDTH_PX) return true;
-    return el.childElementCount > 0 && (el.textContent || '').trim().length > 0;
-  }
-
-  function getStatusBarMount() {
-    const plate = findSearchAiPlate();
-    if (isLayoutBox(plate)) {
-      return { parent: plate, mode: MOUNT_MODE.BELOW_OVERLAY };
-    }
-    return null;
-  }
-
-  function injectStyleOnce() {
-    if (document.getElementById(META.STYLE_ID)) return;
-    const parent = document.head || document.documentElement;
-    if (!parent) return;
-    const style = document.createElement('style');
-    style.id = META.STYLE_ID;
-    style.textContent = PAGE_CSS;
-    parent.appendChild(style);
-  }
-
-  function injectShadowStyleOnce(shadow, id, cssText) {
-    if (!shadow || shadow.getElementById(id)) return;
-    const patch = document.createElement('style');
-    patch.id = id;
-    patch.textContent = cssText;
-    shadow.appendChild(patch);
   }
 
   function ensureStatusBarPatches() {
@@ -609,28 +580,400 @@
     return api;
   }
 
+  // =========================================================================
+  // Shared Zero-DOM-Injection Table Folding Engine
+  // =========================================================================
+  function countCodeLines(codeEl) {
+    if (!codeEl) return 0;
+    const raw = (codeEl.textContent || '').replace(/\n$/, '');
+    if (!raw) return 0;
+    return raw.split('\n').length;
+  }
+
+  function enhanceTables(rootSelector, excludeSelector) {
+    const tables = document.querySelectorAll(rootSelector);
+    for (const table of tables) {
+      if (!(table instanceof HTMLTableElement) || !table.isConnected) continue;
+      if (excludeSelector && table.closest(excludeSelector)) continue;
+
+      let hdrEl = null;
+      let hdrRow = null;
+      let bodyRows = 0;
+      let mode = 'thead';
+
+      if (table.tHead && table.tHead.rows.length > 0) {
+        hdrEl = table.tHead;
+        hdrRow = table.tHead.rows[0];
+        for (const tb of table.tBodies) bodyRows += tb.rows.length;
+        mode = 'thead';
+      } else if (table.rows.length >= 2) {
+        hdrEl = table.rows[0];
+        hdrRow = table.rows[0];
+        bodyRows = table.rows.length - 1;
+        mode = 'first-row';
+      }
+
+      if (!hdrEl || !hdrRow || bodyRows < 1) continue;
+      const firstCell = hdrRow.cells[0];
+      if (!(firstCell instanceof HTMLElement)) continue;
+
+      const cols = hdrRow.cells.length;
+      const meta = `${bodyRows}×${cols}`;
+      if (hdrEl.dataset.wfTableHdr !== '1') hdrEl.dataset.wfTableHdr = '1';
+      if (table.dataset.wfTableMode !== mode) table.dataset.wfTableMode = mode;
+      if (firstCell.dataset.wfTableMeta !== meta) firstCell.dataset.wfTableMeta = meta;
+      if (table.dataset.wfTableFolded === undefined) {
+        table.dataset.wfTableFolded = '0';
+      }
+    }
+  }
+
+  function bindTableToggleListener() {
+    document.addEventListener('click', (ev) => {
+      if (!ev.isTrusted || !(ev.target instanceof Element)) return;
+      if (ev.target.closest('a, button, input, select, textarea, [role="button"]')) return;
+      const selText = window.getSelection?.()?.toString?.().trim();
+      if (selText) return;
+      const hdr = ev.target.closest('[data-wf-table-hdr="1"]');
+      if (!hdr) return;
+      const table = hdr.closest('table[data-wf-table-folded]');
+      if (!(table instanceof HTMLTableElement)) return;
+      const next = table.dataset.wfTableFolded === '1' ? '0' : '1';
+      table.dataset.wfTableFolded = next;
+      const firstMeta = hdr.querySelector('[data-wf-table-meta]')?.getAttribute('data-wf-table-meta') || null;
+      log.info('table-toggle', { folded: next === '1', meta: firstMeta });
+    });
+  }
+
+  // =========================================================================
+  // Branch A: Gemini — Unified Declutter, Zero-State, Canvas, Code & Table Folding
+  // =========================================================================
+  if (IS_GEMINI) {
+    const GEMINI_ROUTE_RE = /^(?:\/u\/\d+)?(?:\/(?:app|notebook|students|scheduled)(?:\/.*)?|\/)?$/;
+    const GEMINI_STOP_SEL = 'gem-icon-button.send-button.stop, button[aria-label="Stop response"], mat-icon[fonticon="stop"]';
+    const GEMINI_PAGE_STYLE_ID = 'wf-gemini-hide-disclaimer';
+    const GEMINI_PAGE_CSS = /* css */ `
+      hallucination-disclaimer {
+        position: relative !important;
+        box-sizing: border-box !important;
+        min-height: ${LAYOUT.BAR_HEIGHT_PX}px !important;
+        padding: 2px 0 !important;
+        margin: 0 !important;
+      }
+      hallucination-disclaimer .capabilities-disclaimer {
+        visibility: hidden !important;
+        pointer-events: none !important;
+        min-height: ${LAYOUT.DISCLAIMER_INNER_PX}px !important;
+        height: ${LAYOUT.DISCLAIMER_INNER_PX}px !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      hallucination-disclaimer p {
+        margin: 0 !important;
+        padding: 0 !important;
+        line-height: 1 !important;
+      }
+    `;
+    const GEMINI_ZERO_STATE_STYLE_ID = 'wf-gemini-zero-state-declutter';
+    const GEMINI_ZERO_STATE_CSS = /* css */ `
+      html[${META.GEMINI_HTML_ATTR}="1"] div.top-section-container.visible-primary-message.lm-centered,
+      html[${META.GEMINI_HTML_ATTR}="1"] div.modular-zero-state-container:nth-of-type(2):not(:has(input-area-v2, rich-textarea, [contenteditable="true"])) {
+        display: none !important;
+      }
+    `;
+
+    const GEMINI_COPY = Object.freeze({
+      ON_LABEL: 'Declutter',
+      ON_TITLE: 'Declutter active (zero-state hidden, Canvas & code blocks auto-folded) — click to disable',
+      OFF_LABEL: 'Declutter',
+      OFF_TITLE: 'Declutter off (raw Gemini layout & expanded code blocks) — click to enable',
+    });
+
+    const GEMINI_COLLAPSE_RULES = Object.freeze([
+      Object.freeze({
+        id: 'inline-canvas-preview',
+        hostSelector: 'immersive-entry-chip',
+        expandedSelector: 'inline-preview',
+        busySelector: '[aria-busy="true"]',
+        closeSelector: 'gem-icon-button[fonticonname="close"] button, button[aria-label="Close"]',
+      }),
+    ]);
+
+    const handledHosts = new WeakSet();
+    const userToggledCode = new WeakSet();
+    const state = {
+      site: 'gemini',
+      enabled: readBool(META.GEMINI_STORAGE_KEY, true),
+      collapsedCount: 0,
+      foldedCodeCount: 0,
+    };
+
+    // Apply root flag + zero-state declutter CSS at document-start to prevent first-paint flicker.
+    setRootAttr(META.GEMINI_HTML_ATTR, state.enabled);
+    injectStyleOnce(GEMINI_ZERO_STATE_STYLE_ID, GEMINI_ZERO_STATE_CSS);
+    injectStyleOnce(FOLD_STYLE_ID, FOLD_CSS);
+
+    function isGeminiStreaming() {
+      const el = document.querySelector(GEMINI_STOP_SEL);
+      return Boolean(el && isVisible(el));
+    }
+
+    function getGeminiStatusBarMount() {
+      const disclaimer = document.querySelector('hallucination-disclaimer');
+      if (isLayoutBox(disclaimer)) return { parent: disclaimer, mode: MOUNT_MODE.OVERLAY };
+      const container = document.querySelector('input-container');
+      if (isLayoutBox(container)) return { parent: container, mode: MOUNT_MODE.FLOW };
+      const inputArea = document.querySelector('input-area-v2');
+      const inputAnchor = inputArea?.closest('.input-glow-anchor');
+      if (isLayoutBox(inputAnchor)) return { parent: inputAnchor, mode: MOUNT_MODE.FLOW };
+      if (isLayoutBox(inputArea)) return { parent: inputArea, mode: MOUNT_MODE.FLOW };
+      return null;
+    }
+
+    function isEditable(el) {
+      if (!(el instanceof HTMLElement)) return false;
+      const tag = el.tagName;
+      return tag === 'TEXTAREA' || tag === 'INPUT' || el.isContentEditable;
+    }
+
+    function collapseExpandedElements() {
+      if (!state.enabled) return;
+      for (const rule of GEMINI_COLLAPSE_RULES) {
+        const hosts = document.querySelectorAll(rule.hostSelector);
+        for (const host of hosts) {
+          if (!(host instanceof HTMLElement) || handledHosts.has(host)) continue;
+          const expanded = host.querySelector(rule.expandedSelector);
+          if (!(expanded instanceof HTMLElement)) continue;
+          if (rule.busySelector && expanded.querySelector(rule.busySelector)) continue;
+          const closeBtn = expanded.querySelector(rule.closeSelector);
+          if (!(closeBtn instanceof HTMLButtonElement)) continue;
+          if (closeBtn.disabled || closeBtn.getAttribute('aria-disabled') === 'true') continue;
+
+          const prevFocus = isEditable(document.activeElement) ? document.activeElement : null;
+          handledHosts.add(host);
+          closeBtn.click();
+          state.collapsedCount += 1;
+          log.info('canvas-auto-collapse', { rule: rule.id, total: state.collapsedCount });
+          if (prevFocus && prevFocus.isConnected && document.activeElement !== prevFocus) {
+            try { prevFocus.focus({ preventScroll: true }); } catch { /* ignore */ }
+          }
+        }
+      }
+    }
+
+    function enhanceGeminiCodeBlocks() {
+      const streaming = isGeminiStreaming();
+      const responses = streaming ? document.querySelectorAll('model-response') : null;
+      const activeResponse = responses && responses.length > 0 ? responses[responses.length - 1] : null;
+
+      for (const host of document.querySelectorAll('code-block')) {
+        if (!(host instanceof HTMLElement) || !host.isConnected) continue;
+        if (activeResponse && activeResponse.contains(host)) continue;
+        const hdr = host.querySelector('.code-block-decoration');
+        const lbl = hdr?.querySelector(':scope > span:first-child') || hdr?.querySelector('span');
+        const codeEl = host.querySelector('pre code') || host.querySelector('pre');
+        if (!(lbl instanceof HTMLElement) || !codeEl) continue;
+
+        const lines = countCodeLines(codeEl);
+        if (lines > 0) {
+          const meta = `${lines} ${lines === 1 ? 'line' : 'lines'}`;
+          if (lbl.dataset.wfCodeMeta !== meta) lbl.dataset.wfCodeMeta = meta;
+        }
+
+        if (!userToggledCode.has(host)) {
+          const want = state.enabled ? '1' : '0';
+          if (host.dataset.wfCodeFolded !== want) {
+            host.dataset.wfCodeFolded = want;
+            if (want === '1') state.foldedCodeCount += 1;
+          }
+        } else if (host.dataset.wfCodeFolded === undefined) {
+          host.dataset.wfCodeFolded = '0';
+        }
+      }
+    }
+
+    function onGeminiPillToggle() {
+      state.enabled = !state.enabled;
+      writeBool(META.GEMINI_STORAGE_KEY, state.enabled);
+      setRootAttr(META.GEMINI_HTML_ATTR, state.enabled);
+      log.info('toggle', { site: 'gemini', enabled: state.enabled });
+      syncGemini();
+    }
+
+    function renderGeminiPill() {
+      if (!document.body) return;
+      if (!GEMINI_ROUTE_RE.test(location.pathname)) {
+        window[META.STATUS_BAR_KEY]?.removePill(META.PILL_ID);
+        return;
+      }
+      injectStyleOnce(GEMINI_PAGE_STYLE_ID, GEMINI_PAGE_CSS);
+      const bar = getOrCreateStatusBar(getGeminiStatusBarMount);
+      bar.setPill(META.PILL_ID, {
+        label: state.enabled ? GEMINI_COPY.ON_LABEL : GEMINI_COPY.OFF_LABEL,
+        state: state.enabled ? 'ok' : 'off',
+        title: state.enabled ? GEMINI_COPY.ON_TITLE : GEMINI_COPY.OFF_TITLE,
+        onClick: onGeminiPillToggle,
+      });
+    }
+
+    function syncGemini() {
+      if (!document.body) return;
+      const onRoute = GEMINI_ROUTE_RE.test(location.pathname);
+      setRootAttr(META.GEMINI_HTML_ATTR, onRoute && state.enabled);
+      if (!onRoute) {
+        window[META.STATUS_BAR_KEY]?.removePill(META.PILL_ID);
+        return;
+      }
+      injectStyleOnce(GEMINI_ZERO_STATE_STYLE_ID, GEMINI_ZERO_STATE_CSS);
+      injectStyleOnce(FOLD_STYLE_ID, FOLD_CSS);
+      collapseExpandedElements();
+      enhanceGeminiCodeBlocks();
+      enhanceTables('model-response table', null);
+      renderGeminiPill();
+    }
+
+    function bootGemini() {
+      log.info('boot', { v: META.VERSION, site: 'gemini', enabled: state.enabled, path: location.pathname });
+
+      // Respect manual Canvas opens + toggle code-block fold on header click.
+      document.addEventListener('click', (ev) => {
+        if (!ev.isTrusted || !(ev.target instanceof Element)) return;
+        for (const rule of GEMINI_COLLAPSE_RULES) {
+          const host = ev.target.closest(rule.hostSelector);
+          if (host) handledHosts.add(host);
+        }
+        const hdr = ev.target.closest('code-block .code-block-decoration');
+        if (hdr && !ev.target.closest('.buttons, button, gem-icon-button, a')) {
+          const host = hdr.closest('code-block');
+          if (host instanceof HTMLElement) {
+            const next = host.dataset.wfCodeFolded === '1' ? '0' : '1';
+            host.dataset.wfCodeFolded = next;
+            userToggledCode.add(host);
+            log.info('code-toggle', { site: 'gemini', folded: next === '1' });
+          }
+        }
+      }, { capture: true });
+
+      bindTableToggleListener();
+
+      let timer = null;
+      const scheduleSync = () => {
+        clearTimeout(timer);
+        timer = setTimeout(syncGemini, TIMING.OBSERVER_DEBOUNCE_MS);
+      };
+
+      const observer = new MutationObserver(scheduleSync);
+      observer.observe(document.body, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['aria-busy'],
+      });
+      window.addEventListener('popstate', scheduleSync);
+      syncGemini();
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', bootGemini, { once: true });
+    } else {
+      bootGemini();
+    }
+
+    window[META.SCRIPT_KEY] = Object.freeze({
+      version: META.VERSION,
+      state,
+      sync: syncGemini,
+    });
+    return;
+  }
+
+  // =========================================================================
+  // Branch B: Google Search AI Mode — RHS Rail, Code & Table Folding
+  // =========================================================================
+  const SEL = Object.freeze({
+    rhsCol: '[data-container-id="rhs-col"]',
+    untaggedRhsCol: '[data-container-id="rhs-col"]:not([data-wf-rhs-tagged])',
+    sendBtn: 'button[data-xid="input-plate-send-button"]',
+    aiCodeBlock: '.aiModeUiCodeBlock__Container',
+  });
+
+  const SEARCH_STYLE_ID = 'wf-search-ai-rhs-style';
+  const SEARCH_COPY = Object.freeze({
+    HIDDEN_LABEL: 'Declutter',
+    HIDDEN_TITLE: 'Declutter active (RHS sources rail hidden & code blocks auto-folded) — click for raw page',
+    SHOWN_LABEL: 'Declutter',
+    SHOWN_TITLE: 'Declutter off (RHS sources rail visible & code blocks expanded) — click to declutter',
+  });
+
+  // Pure attribute selectors (zero :has() overhead during streaming mutations).
+  const PAGE_CSS = /* css */ `
+    html[${META.SEARCH_HTML_ATTR}="1"] [data-container-id="rhs-col"],
+    html[${META.SEARCH_HTML_ATTR}="1"] [data-wf-rhs-wrap="1"] {
+      display: none !important;
+    }
+    html[${META.SEARCH_HTML_ATTR}="1"][${META.HAS_RHS_ATTR}="1"] [data-wf-rhs-wide="1"] {
+      width: 100% !important;
+      max-width: 100% !important;
+      flex: 1 1 0% !important;
+      min-width: 0 !important;
+    }
+    html[${META.SEARCH_HTML_ATTR}="1"][${META.HAS_RHS_ATTR}="1"] [data-wf-rhs-wide="1"] > div {
+      max-width: 100% !important;
+    }
+    html[${META.SEARCH_HTML_ATTR}="1"][${META.HAS_RHS_ATTR}="1"] [data-wf-rhs-dock="1"] {
+      grid-column: 2 / -2 !important;
+      width: 100% !important;
+      max-width: 100% !important;
+      margin-right: 0 !important;
+    }
+  `;
+
+  function isSearchAiUrl() {
+    if (location.pathname.startsWith('/aimode')) return true;
+    const params = new URLSearchParams(location.search);
+    return params.get('udm') === '50' || params.get('atvm') === '1';
+  }
+
+  function findSearchAiPlate() {
+    const sendBtn = document.querySelector(SEL.sendBtn);
+    if (!sendBtn) return null;
+    let node = sendBtn.parentElement;
+    for (let i = 0; i < LAYOUT.MAX_ANCESTOR_STEPS && node; i += 1, node = node.parentElement) {
+      if (node.querySelector('textarea')) return node;
+    }
+    return null;
+  }
+
+  function isContentSibling(el) {
+    if (!(el instanceof HTMLElement) || el.tagName !== 'DIV') return false;
+    if (getComputedStyle(el).display === 'none') return false;
+    const r = el.getBoundingClientRect();
+    if (r.width >= LAYOUT.MIN_CONTENT_WIDTH_PX) return true;
+    return el.childElementCount > 0 && (el.textContent || '').trim().length > 0;
+  }
+
+  function getSearchStatusBarMount() {
+    const plate = findSearchAiPlate();
+    if (isLayoutBox(plate)) {
+      return { parent: plate, mode: MOUNT_MODE.BELOW_OVERLAY };
+    }
+    return null;
+  }
+
+  const userToggledCode = new WeakSet();
   const state = {
     site: 'search-ai-mode',
-    hidden: readBool(META.STORAGE_KEY, true),
+    hidden: readBool(META.SEARCH_STORAGE_KEY, true),
+    foldedCodeCount: 0,
   };
 
   function isAiModeActive() {
     return isSearchAiUrl() || Boolean(findSearchAiPlate());
   }
 
-  function setRootAttr(name, enabled) {
-    const root = document.documentElement;
-    if (!root) return;
-    if (enabled) {
-      if (root.getAttribute(name) !== '1') root.setAttribute(name, '1');
-    } else if (root.hasAttribute(name)) {
-      root.removeAttribute(name);
-    }
-  }
-
   function applyRootFlags(hasRhs) {
     const active = isAiModeActive();
-    setRootAttr(META.HTML_ATTR, active && state.hidden);
+    setRootAttr(META.SEARCH_HTML_ATTR, active && state.hidden);
     setRootAttr(META.HAS_RHS_ATTR, active && Boolean(hasRhs));
   }
 
@@ -642,7 +985,6 @@
     const toWrap = [];
     const toWide = [];
 
-    // Read pass: identify each rhs-col's flex wrapper and active content lanes.
     for (const rhs of nodes) {
       if (!(rhs instanceof HTMLElement)) continue;
       const wrap = rhs.parentElement;
@@ -685,16 +1027,9 @@
       }
     }
 
-    // Write pass: apply attributes in one batch to avoid layout thrashing.
-    for (const rhs of toMarkDone) {
-      rhs.dataset[META.TAG_DONE] = '1';
-    }
-    for (const el of toWrap) {
-      el.dataset[META.TAG_WRAP] = '1';
-    }
-    for (const el of toWide) {
-      el.dataset[META.TAG_WIDE] = '1';
-    }
+    for (const rhs of toMarkDone) rhs.dataset[META.TAG_DONE] = '1';
+    for (const el of toWrap) el.dataset[META.TAG_WRAP] = '1';
+    for (const el of toWide) el.dataset[META.TAG_WIDE] = '1';
   }
 
   function tagComposerDock() {
@@ -718,31 +1053,69 @@
     }
   }
 
-  function onPillToggle() {
-    state.hidden = !state.hidden;
-    writeBool(META.STORAGE_KEY, state.hidden);
-    const hasRhs = Boolean(document.querySelector(SEL.rhsCol));
-    applyRootFlags(hasRhs);
-    renderPill(hasRhs);
+  function enhanceSearchCodeBlocks() {
+    const hosts = document.querySelectorAll(`${SEL.aiCodeBlock}[data-complete="true"]`);
+    let count = 0;
+    for (const host of hosts) {
+      if (!(host instanceof HTMLElement) || !host.isConnected) continue;
+      const pre = host.querySelector('pre');
+      if (!pre) continue;
+      const body = host.querySelector('.PGvq2d') || (pre.parentElement !== host ? pre.parentElement : null);
+      if (!(body instanceof HTMLElement)) continue;
+      const hdr = host.querySelector('.a2TNg') || body.previousElementSibling;
+      if (!(hdr instanceof HTMLElement)) continue;
+      const lbl = host.querySelector('.GlO4G') || hdr.firstElementChild || hdr;
+      if (!(lbl instanceof HTMLElement)) continue;
+
+      if (body.dataset.wfCodeBody !== '1') body.dataset.wfCodeBody = '1';
+      if (hdr.dataset.wfCodeHdr !== '1') hdr.dataset.wfCodeHdr = '1';
+      if (lbl.dataset.wfCodeLbl !== '1') lbl.dataset.wfCodeLbl = '1';
+
+      const codeEl = pre.querySelector('code') || pre;
+      const lines = countCodeLines(codeEl);
+      if (lines > 0) {
+        const meta = `${lines} ${lines === 1 ? 'line' : 'lines'}`;
+        if (lbl.dataset.wfCodeMeta !== meta) lbl.dataset.wfCodeMeta = meta;
+      }
+
+      if (!userToggledCode.has(host)) {
+        const want = state.hidden ? '1' : '0';
+        if (host.dataset.wfCodeFolded !== want) {
+          host.dataset.wfCodeFolded = want;
+          if (want === '1') state.foldedCodeCount += 1;
+        }
+      } else if (host.dataset.wfCodeFolded === undefined) {
+        host.dataset.wfCodeFolded = '0';
+      }
+      count += 1;
+    }
+    return count;
   }
 
-  function renderPill(hasRhs) {
+  function onSearchPillToggle() {
+    state.hidden = !state.hidden;
+    writeBool(META.SEARCH_STORAGE_KEY, state.hidden);
+    log.info('toggle', { site: 'search-ai-mode', enabled: state.hidden });
+    syncSearch();
+  }
+
+  function renderSearchPill(showPill) {
     if (!document.body) return;
-    if (!isAiModeActive() || !hasRhs) {
+    if (!isAiModeActive() || !showPill) {
       window[META.STATUS_BAR_KEY]?.removePill(META.PILL_ID);
       return;
     }
 
-    const bar = getOrCreateStatusBar(getStatusBarMount);
+    const bar = getOrCreateStatusBar(getSearchStatusBarMount);
     bar.setPill(META.PILL_ID, {
-      label: state.hidden ? COPY.HIDDEN_LABEL : COPY.SHOWN_LABEL,
+      label: state.hidden ? SEARCH_COPY.HIDDEN_LABEL : SEARCH_COPY.SHOWN_LABEL,
       state: state.hidden ? 'ok' : 'off',
-      title: state.hidden ? COPY.HIDDEN_TITLE : COPY.SHOWN_TITLE,
-      onClick: onPillToggle,
+      title: state.hidden ? SEARCH_COPY.HIDDEN_TITLE : SEARCH_COPY.SHOWN_TITLE,
+      onClick: onSearchPillToggle,
     });
   }
 
-  function sync() {
+  function syncSearch() {
     const active = isAiModeActive();
     if (!active) {
       applyRootFlags(false);
@@ -750,37 +1123,59 @@
       return;
     }
     const hasRhs = Boolean(document.querySelector(SEL.rhsCol));
-    injectStyleOnce();
+    injectStyleOnce(SEARCH_STYLE_ID, PAGE_CSS);
+    injectStyleOnce(FOLD_STYLE_ID, FOLD_CSS);
     applyRootFlags(hasRhs);
     if (hasRhs) {
       tagRhsLayouts();
       tagComposerDock();
     }
-    renderPill(hasRhs);
+    const codeCount = enhanceSearchCodeBlocks();
+    enhanceTables('div[data-scope-id="turn"] table', SEL.rhsCol);
+    renderSearchPill(hasRhs || codeCount > 0);
   }
 
   // Apply root flag + pre-paint stylesheet at document-start when URL is already AI Mode.
   if (isSearchAiUrl()) {
-    injectStyleOnce();
-    setRootAttr(META.HTML_ATTR, state.hidden);
+    injectStyleOnce(SEARCH_STYLE_ID, PAGE_CSS);
+    injectStyleOnce(FOLD_STYLE_ID, FOLD_CSS);
+    setRootAttr(META.SEARCH_HTML_ATTR, state.hidden);
   }
 
-  function boot() {
+  function bootSearch() {
+    log.info('boot', { v: META.VERSION, site: 'search-ai-mode', enabled: state.hidden, path: location.pathname });
+
+    document.addEventListener('click', (ev) => {
+      if (!ev.isTrusted || !(ev.target instanceof Element)) return;
+      const hdr = ev.target.closest('[data-wf-code-hdr="1"]');
+      if (hdr && !ev.target.closest('button, a')) {
+        const host = hdr.closest(SEL.aiCodeBlock);
+        if (host instanceof HTMLElement) {
+          const next = host.dataset.wfCodeFolded === '1' ? '0' : '1';
+          host.dataset.wfCodeFolded = next;
+          userToggledCode.add(host);
+          log.info('code-toggle', { site: 'search-ai-mode', folded: next === '1' });
+        }
+      }
+    }, { capture: true });
+
+    bindTableToggleListener();
+
     let timer = null;
     const observer = new MutationObserver(() => {
       clearTimeout(timer);
-      timer = setTimeout(sync, TIMING.OBSERVER_DEBOUNCE_MS);
+      timer = setTimeout(syncSearch, TIMING.OBSERVER_DEBOUNCE_MS);
     });
     observer.observe(document.body, { childList: true, subtree: true });
-    window.addEventListener('popstate', sync);
-    sync();
+    window.addEventListener('popstate', syncSearch);
+    syncSearch();
   }
 
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', boot, { once: true });
+    document.addEventListener('DOMContentLoaded', bootSearch, { once: true });
   } else {
-    boot();
+    bootSearch();
   }
 
-  window[META.SCRIPT_KEY] = Object.freeze({ version: META.VERSION, state, sync });
+  window[META.SCRIPT_KEY] = Object.freeze({ version: META.VERSION, state, sync: syncSearch });
 })();
