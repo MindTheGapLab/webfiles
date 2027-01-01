@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UAI AI Chat Usage Limits
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.3
+// @version      0.1.4
 // @description  Displays compact Gemini 5-hour and weekly usage percentages and reset countdowns inside the shared #wf-status-bar-host pill bar by reading /usage on demand with multi-tab caching.
 // @match        https://gemini.google.com/*
 // @grant        none
@@ -20,7 +20,7 @@
   if (location.hostname !== 'gemini.google.com') return;
 
   const META = Object.freeze({
-    VERSION: '0.1.3',
+    VERSION: '0.1.4',
     SCRIPT_KEY: '__wfChatUsage',
     STATUS_BAR_KEY: '__wfStatusBar',
     STATUS_HOST_ID: 'wf-status-bar-host',
@@ -29,6 +29,76 @@
   });
 
   if (window[META.SCRIPT_KEY]) return;
+
+  // =========================================================================
+  // Shared Cross-Script Telemetry Bus (window.__wfLog)
+  // =========================================================================
+  function getOrCreateWfLog() {
+    if (window.__wfLog && window.__wfLog.__v >= 1) return window.__wfLog;
+    const LEVEL_KEY = 'wf:log:level';
+    const RANKS = Object.freeze({ silent: 0, warn: 1, info: 2, debug: 3 });
+    const MAX_ENTRIES = 200;
+    const buf = [];
+
+    const readLevel = () => {
+      try {
+        const v = localStorage.getItem(LEVEL_KEY);
+        return v && Object.prototype.hasOwnProperty.call(RANKS, v) ? v : 'info';
+      } catch {
+        return 'info';
+      }
+    };
+
+    let level = readLevel();
+
+    const emit = (lvl, scope, event, data) => {
+      const entry = {
+        ts: new Date().toISOString(),
+        t: Math.round(performance.now()),
+        lvl,
+        scope,
+        event,
+        data: data === undefined ? null : data,
+      };
+      buf.push(entry);
+      if (buf.length > MAX_ENTRIES) buf.shift();
+      if (RANKS[lvl] > RANKS[level]) return;
+      const fn = lvl === 'warn' ? console.warn : (lvl === 'debug' ? console.debug : console.info);
+      if (data === undefined) fn(`[wf:${scope}] ${event}`);
+      else fn(`[wf:${scope}] ${event}`, data);
+    };
+
+    const api = Object.freeze({
+      __v: 1,
+      get level() { return level; },
+      setLevel(next) {
+        if (!Object.prototype.hasOwnProperty.call(RANKS, next)) return level;
+        level = next;
+        try { localStorage.setItem(LEVEL_KEY, next); } catch { /* ignore */ }
+        return level;
+      },
+      scope(name) {
+        return Object.freeze({
+          warn: (ev, d) => emit('warn', name, ev, d),
+          info: (ev, d) => emit('info', name, ev, d),
+          debug: (ev, d) => emit('debug', name, ev, d),
+        });
+      },
+      tail(n = 30) { return buf.slice(-n); },
+      dump() { return buf.slice(); },
+      clear() { buf.length = 0; },
+      copy() {
+        const txt = JSON.stringify(buf, null, 2);
+        try { navigator.clipboard?.writeText(txt); } catch { /* ignore */ }
+        return txt;
+      },
+    });
+
+    try { window.__wfLog = api; } catch { /* isolated world */ }
+    return api;
+  }
+
+  const log = getOrCreateWfLog().scope('usage');
 
   const TIMING = Object.freeze({
     BOOT_DELAY_MS: 1400,
@@ -113,6 +183,7 @@
   const STATUS_BAR_CSS = /* css */ `
     :host {
       all: initial;
+      container-type: inline-size;
       --wf-bg: rgba(24, 24, 27, 0.88);
       --wf-bg-warn: rgba(69, 10, 10, 0.9);
       --wf-border: rgba(255, 255, 255, 0.14);
@@ -173,11 +244,16 @@
   `;
 
   const PILL_NOWRAP_PATCH_ID = 'wf-pill-nowrap-patch';
-  const PILL_NOWRAP_PATCH_CSS = '.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
+  const PILL_NOWRAP_PATCH_CSS = ':host{container-type:inline-size;}.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
 
   const PILL_MOBILE_PATCH_ID = 'wf-pill-mobile-patch';
   const PILL_MOBILE_PATCH_CSS = [
     '@media (max-width: 600px), (pointer: coarse) {',
+    '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
+    '.bar::-webkit-scrollbar{display:none;}',
+    '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
+    '}',
+    '@container (max-width: 460px) {',
     '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
     '.bar::-webkit-scrollbar{display:none;}',
     '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
@@ -214,7 +290,7 @@
       position: relative;
       display: inline-flex;
       align-items: center;
-      padding: 5px 10px;
+      padding: 5px 9px;
       line-height: 1.2;
       overflow: hidden;
       --wf-u-accent: #22c55e;
@@ -265,7 +341,10 @@
       font-variant-numeric: tabular-nums;
     }
     @media (max-width: 600px), (pointer: coarse) {
-      .wf-u-seg { padding: 4px 7px; }
+      .wf-u-seg { padding: 4px 6px; }
+    }
+    @container (max-width: 460px) {
+      .wf-u-seg { padding: 4px 6px; }
     }
   `;
 
@@ -647,18 +726,19 @@
     }
   }
 
-  function formatCountdown(ms) {
+  function formatCountdown(ms, compact = false) {
     if (!ms) return '';
     const diffMs = ms - Date.now();
     if (diffMs <= 0) return 'due';
     const totalMins = Math.max(1, Math.round(diffMs / 60000));
-    if (totalMins < 60) return `in ${totalMins}m`;
+    const pfx = compact ? '' : 'in ';
+    if (totalMins < 60) return `${pfx}${totalMins}m`;
     const hours = Math.floor(totalMins / 60);
     const mins = totalMins % 60;
-    if (hours < 24) return mins ? `in ${hours}h${mins}m` : `in ${hours}h`;
+    if (hours < 24) return mins ? `${pfx}${hours}h${mins}m` : `${pfx}${hours}h`;
     const days = Math.floor(hours / 24);
     const remHours = hours % 24;
-    return remHours ? `in ${days}d${remHours}h` : `in ${days}d`;
+    return remHours ? `${pfx}${days}d${remHours}h` : `${pfx}${days}d`;
   }
 
   function formatAge(fetchedAt) {
@@ -675,7 +755,7 @@
     return 'ok';
   }
 
-  function buildSplitSegment(prefix, pool) {
+  function buildSplitSegment(pool) {
     const pct = pool.pct;
     const clamped = Math.max(0, Math.min(100, pct));
     const seg = document.createElement('span');
@@ -689,8 +769,8 @@
     barEl.className = 'wf-u-bar';
     const lbl = document.createElement('span');
     lbl.className = 'wf-u-lbl';
-    const cd = formatCountdown(pool.resetsAtMs);
-    lbl.textContent = cd ? `${prefix} ${pct}% · ${cd}` : `${prefix} ${pct}%`;
+    const cd = formatCountdown(pool.resetsAtMs, true);
+    lbl.textContent = cd ? `${pct}% · ${cd}` : `${pct}%`;
 
     seg.append(fill, barEl, lbl);
     return seg;
@@ -725,8 +805,8 @@
     }
 
     const frag = document.createDocumentFragment();
-    if (snap.fiveHour) frag.appendChild(buildSplitSegment('5h', snap.fiveHour));
-    if (snap.weekly) frag.appendChild(buildSplitSegment('7d', snap.weekly));
+    if (snap.fiveHour) frag.appendChild(buildSplitSegment(snap.fiveHour));
+    if (snap.weekly) frag.appendChild(buildSplitSegment(snap.weekly));
     wrap.replaceChildren(frag);
   }
 
@@ -752,7 +832,9 @@
   }
 
   function openUsagePage() {
-    window.open(getUsageUrl(), '_blank', 'noopener,noreferrer');
+    const url = getUsageUrl();
+    log.info('open-usage-page', { url });
+    window.open(url, '_blank', 'noopener,noreferrer');
   }
 
   function onPillClick(ev) {
@@ -760,10 +842,13 @@
       openUsagePage();
       return;
     }
-    if (Date.now() - state.lastManualAt < TIMING.MANUAL_COOLDOWN_MS) return;
+    if (Date.now() - state.lastManualAt < TIMING.MANUAL_COOLDOWN_MS) {
+      log.debug('manual-refresh-debounced');
+      return;
+    }
     state.lastManualAt = Date.now();
     state.unavailableUntil = 0;
-    refreshUsage({ force: true });
+    refreshUsage({ force: true, reason: 'manual-click' });
   }
 
   function renderPill() {
@@ -796,12 +881,12 @@
       const lines = [];
       if (snap.fiveHour) {
         const rst = formatReset(snap.fiveHour.resetsAtMs, false);
-        const cd = formatCountdown(snap.fiveHour.resetsAtMs);
+        const cd = formatCountdown(snap.fiveHour.resetsAtMs, false);
         lines.push(`5h: ${snap.fiveHour.pct}%${cd ? ` (${cd}` : ''}${rst ? `${cd ? ', ' : ' ('}${rst})` : (cd ? ')' : '')}`);
       }
       if (snap.weekly) {
         const rst = formatReset(snap.weekly.resetsAtMs, true);
-        const cd = formatCountdown(snap.weekly.resetsAtMs);
+        const cd = formatCountdown(snap.weekly.resetsAtMs, false);
         lines.push(`7d: ${snap.weekly.pct}%${cd ? ` (${cd}` : ''}${rst ? `${cd ? ', ' : ' ('}${rst})` : (cd ? ')' : '')}`);
       }
       lines.push(`${formatAge(snap.fetchedAt)} · click refresh · right-click /usage`);
@@ -818,41 +903,62 @@
     renderSplitUsageDom(snap);
   }
 
-  async function refreshUsage({ force = false } = {}) {
+  async function refreshUsage({ force = false, reason = 'auto' } = {}) {
     if (state.fetching || !isChatRoute()) return;
     const now = Date.now();
-    if (!force && now < state.unavailableUntil) return;
+    if (!force && now < state.unavailableUntil) {
+      log.debug('fetch-skipped-backoff', { reason });
+      return;
+    }
 
     const cached = readCache();
     if (cached && (cached.fiveHour || cached.weekly)) {
       state.snapshot = cached;
-      const staleByAge = now - cached.fetchedAt >= TIMING.CACHE_TTL_MS;
+      const ageMs = now - cached.fetchedAt;
+      const staleByAge = ageMs >= TIMING.CACHE_TTL_MS;
       const resetDue = isResetDue(cached, now);
       const staleByReset = resetDue && now - state.lastResetRefetchAt >= TIMING.RESET_REFETCH_COOLDOWN_MS;
       if (!force && !staleByAge && !staleByReset) {
+        log.debug('cache-hit', { reason, ageSec: Math.round(ageMs / 1000), resetDue });
         renderPill();
         return;
       }
       if (resetDue) state.lastResetRefetchAt = now;
     }
 
+    const url = getUsageUrl();
+    const t0 = performance.now();
     state.fetching = true;
+    log.info('fetch-start', { reason, url, force });
     renderPill();
     try {
-      const res = await fetch(getUsageUrl(), { credentials: 'same-origin' });
+      const res = await fetch(url, { credentials: 'same-origin' });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const html = await res.text();
       const { fiveHour, weekly } = extractPoolsFromHtml(html);
+      const ms = Math.round(performance.now() - t0);
       if (!fiveHour && !weekly) {
         state.unavailableUntil = Date.now() + TIMING.FAIL_BACKOFF_MS;
+        log.warn('fetch-empty', { reason, ms, url, backoffMin: TIMING.FAIL_BACKOFF_MS / 60000 });
       } else {
         const snap = { fetchedAt: Date.now(), fiveHour, weekly };
         state.snapshot = snap;
         state.unavailableUntil = 0;
         writeCache(snap);
+        log.info('fetch-ok', {
+          reason,
+          ms,
+          h5: fiveHour ? `${fiveHour.pct}%` : null,
+          d7: weekly ? `${weekly.pct}%` : null,
+        });
       }
-    } catch {
+    } catch (err) {
       state.unavailableUntil = Date.now() + TIMING.FAIL_BACKOFF_MS;
+      log.warn('fetch-error', {
+        reason,
+        ms: Math.round(performance.now() - t0),
+        error: String(err?.message || err),
+      });
     } finally {
       state.fetching = false;
       renderPill();
@@ -871,7 +977,7 @@
     if (state.wasStreaming && !streaming) {
       const age = state.snapshot ? Date.now() - state.snapshot.fetchedAt : Infinity;
       if (age >= TIMING.RESPONSE_COOLDOWN_MS) {
-        refreshUsage({ force: true });
+        refreshUsage({ force: true, reason: 'stream-end' });
       }
     }
     state.wasStreaming = streaming;
@@ -881,13 +987,19 @@
       if (cached && (cached.fiveHour || cached.weekly)) state.snapshot = cached;
     }
     if (isResetDue(state.snapshot) && Date.now() - state.lastResetRefetchAt >= TIMING.RESET_REFETCH_COOLDOWN_MS) {
-      refreshUsage({ force: false });
+      refreshUsage({ force: false, reason: 'reset-due' });
     }
     renderPill();
   }
 
   function boot() {
     const cached = readCache();
+    log.info('boot', {
+      v: META.VERSION,
+      path: location.pathname,
+      acct: getAccountPrefix() || 'u0',
+      cached: Boolean(cached && (cached.fiveHour || cached.weekly)),
+    });
     if (cached && (cached.fiveHour || cached.weekly)) {
       state.snapshot = cached;
       renderPill();
@@ -908,17 +1020,20 @@
       const next = readCache();
       if (next && (next.fiveHour || next.weekly)) {
         state.snapshot = next;
+        log.debug('storage-sync', { h5: next.fiveHour?.pct, d7: next.weekly?.pct });
         renderPill();
       }
     });
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState !== 'visible' || !isChatRoute()) return;
       const age = state.snapshot ? Date.now() - state.snapshot.fetchedAt : Infinity;
-      if (age >= TIMING.CACHE_TTL_MS || isResetDue(state.snapshot)) refreshUsage({ force: false });
+      if (age >= TIMING.CACHE_TTL_MS || isResetDue(state.snapshot)) {
+        refreshUsage({ force: false, reason: 'visibility' });
+      }
     });
 
     setTimeout(() => {
-      if (isChatRoute()) refreshUsage({ force: false });
+      if (isChatRoute()) refreshUsage({ force: false, reason: 'boot' });
     }, TIMING.BOOT_DELAY_MS);
   }
 
@@ -931,7 +1046,7 @@
   window[META.SCRIPT_KEY] = Object.freeze({
     version: META.VERSION,
     state,
-    refresh: () => refreshUsage({ force: true }),
+    refresh: () => refreshUsage({ force: true, reason: 'api' }),
     sync,
   });
 })();

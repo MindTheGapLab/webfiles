@@ -1,14 +1,16 @@
 // ==UserScript==
 // @name         UAI AI Chat Enter Key Guard
 // @namespace    MindTheGapLab.webfiles
-// @version      0.3.1
-// @description  Enter key guard for Gemini, Google Search AI Mode, and Gemini Notebook: Enter/Shift+Enter inserts a newline, Cmd+Enter (macOS) / Ctrl+Enter sends, and stray modified Enter chords are blocked.
+// @version      0.3.2
+// @description  Enter key guard for Gemini, Google Search AI Mode, Gemini Notebook, and Workspace Gemini (Drive AI & Gmail side panel): Enter/Shift+Enter inserts a newline, Cmd+Enter (macOS) / Ctrl+Enter sends, and stray modified Enter chords are blocked.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
 // @match        https://www.google.com/aimode*
 // @match        https://google.com/search*
 // @match        https://google.com/aimode*
 // @match        https://notebook.google.com/*
+// @match        https://drive.google.com/*
+// @match        https://mail.google.com/*
 // @grant        none
 // @noframes
 // @run-at       document-start
@@ -27,7 +29,7 @@
   // Pillar 1: Constants, Enums, Copy & Styles (future src/core/ + src/ui/*.css)
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.3.1',
+    VERSION: '0.3.2',
     GUARD_KEY: '__wfEnterGuard',
     STATUS_BAR_KEY: '__wfStatusBar',
     PILL_ID: 'enter-guard',
@@ -40,6 +42,78 @@
     DEBUG_ANCESTOR_DEPTH: 5,
     DEBUG_SIBLING_LIMIT: 6,
   });
+
+  if (window[META.GUARD_KEY]) return;
+
+  // =========================================================================
+  // Shared Cross-Script Telemetry Bus (window.__wfLog)
+  // =========================================================================
+  function getOrCreateWfLog() {
+    if (window.__wfLog && window.__wfLog.__v >= 1) return window.__wfLog;
+    const LEVEL_KEY = 'wf:log:level';
+    const RANKS = Object.freeze({ silent: 0, warn: 1, info: 2, debug: 3 });
+    const MAX_ENTRIES = 200;
+    const buf = [];
+
+    const readLevel = () => {
+      try {
+        const v = localStorage.getItem(LEVEL_KEY);
+        return v && Object.prototype.hasOwnProperty.call(RANKS, v) ? v : 'info';
+      } catch {
+        return 'info';
+      }
+    };
+
+    let level = readLevel();
+
+    const emit = (lvl, scope, event, data) => {
+      const entry = {
+        ts: new Date().toISOString(),
+        t: Math.round(performance.now()),
+        lvl,
+        scope,
+        event,
+        data: data === undefined ? null : data,
+      };
+      buf.push(entry);
+      if (buf.length > MAX_ENTRIES) buf.shift();
+      if (RANKS[lvl] > RANKS[level]) return;
+      const fn = lvl === 'warn' ? console.warn : (lvl === 'debug' ? console.debug : console.info);
+      if (data === undefined) fn(`[wf:${scope}] ${event}`);
+      else fn(`[wf:${scope}] ${event}`, data);
+    };
+
+    const api = Object.freeze({
+      __v: 1,
+      get level() { return level; },
+      setLevel(next) {
+        if (!Object.prototype.hasOwnProperty.call(RANKS, next)) return level;
+        level = next;
+        try { localStorage.setItem(LEVEL_KEY, next); } catch { /* ignore */ }
+        return level;
+      },
+      scope(name) {
+        return Object.freeze({
+          warn: (ev, d) => emit('warn', name, ev, d),
+          info: (ev, d) => emit('info', name, ev, d),
+          debug: (ev, d) => emit('debug', name, ev, d),
+        });
+      },
+      tail(n = 30) { return buf.slice(-n); },
+      dump() { return buf.slice(); },
+      clear() { buf.length = 0; },
+      copy() {
+        const txt = JSON.stringify(buf, null, 2);
+        try { navigator.clipboard?.writeText(txt); } catch { /* ignore */ }
+        return txt;
+      },
+    });
+
+    try { window.__wfLog = api; } catch { /* isolated world */ }
+    return api;
+  }
+
+  const log = getOrCreateWfLog().scope('enter-guard');
 
   const IS_MAC = /Mac|iPhone|iPad|iPod/i.test(
     navigator.userAgentData?.platform || navigator.platform || navigator.userAgent || ''
@@ -199,6 +273,7 @@
   const STATUS_BAR_CSS = /* css */ `
     :host {
       all: initial;
+      container-type: inline-size;
       --wf-bg: rgba(24, 24, 27, 0.88);
       --wf-bg-warn: rgba(69, 10, 10, 0.9);
       --wf-border: rgba(255, 255, 255, 0.14);
@@ -221,6 +296,7 @@
     .bar {
       display: inline-flex;
       align-items: center;
+      flex-wrap: nowrap;
       gap: 8px;
       padding: 2px 6px;
       pointer-events: none;
@@ -229,6 +305,8 @@
       pointer-events: auto;
       display: inline-flex;
       align-items: center;
+      flex-shrink: 0;
+      white-space: nowrap;
       gap: 7px;
       padding: 5px 12px;
       border-radius: 999px;
@@ -254,6 +332,23 @@
     .pill[data-state="warn"] { color: var(--wf-fg-warn); border-color: var(--wf-border-warn); background: var(--wf-bg-warn); }
     .pill[data-state="warn"] .dot { background: var(--wf-dot-warn); }
   `;
+
+  const PILL_NOWRAP_PATCH_ID = 'wf-pill-nowrap-patch';
+  const PILL_NOWRAP_PATCH_CSS = ':host{container-type:inline-size;}.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
+
+  const PILL_MOBILE_PATCH_ID = 'wf-pill-mobile-patch';
+  const PILL_MOBILE_PATCH_CSS = [
+    '@media (max-width: 600px), (pointer: coarse) {',
+    '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
+    '.bar::-webkit-scrollbar{display:none;}',
+    '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
+    '}',
+    '@container (max-width: 460px) {',
+    '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
+    '.bar::-webkit-scrollbar{display:none;}',
+    '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
+    '}',
+  ].join('');
 
   const DEBUG_HUD_CSS = /* css */ `
     :host {
@@ -334,8 +429,6 @@
     }
   `;
 
-  if (window[META.GUARD_KEY]) return;
-
   // =========================================================================
   // Pillar 2: Pure Input & Storage Helpers (future src/core/input.js)
   // =========================================================================
@@ -395,6 +488,13 @@
       style.id = id;
       style.textContent = cssText;
       parent.appendChild(style);
+    },
+    injectShadowStyleOnce(shadow, id, cssText) {
+      if (!shadow || shadow.getElementById(id)) return;
+      const style = document.createElement('style');
+      style.id = id;
+      style.textContent = cssText;
+      shadow.appendChild(style);
     },
     isVisible(el) {
       if (!(el instanceof HTMLElement) || !el.isConnected) return false;
@@ -554,6 +654,28 @@
       editor.dispatchEvent(new Event('input', { bubbles: true }));
       return true;
     },
+    insertEditableNewline(editor) {
+      const synth = new KeyboardEvent('keydown', {
+        key: KEY.ENTER,
+        code: KEY.ENTER,
+        keyCode: KEYCODE.ENTER,
+        which: KEYCODE.ENTER,
+        shiftKey: true,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      });
+      try {
+        Object.defineProperty(synth, 'keyCode', { value: KEYCODE.ENTER });
+        Object.defineProperty(synth, 'which', { value: KEYCODE.ENTER });
+      } catch { /* non-configurable in some engines */ }
+
+      const handledByEditor = !editor.dispatchEvent(synth);
+      if (handledByEditor) return true;
+
+      editor.focus();
+      return document.execCommand('insertLineBreak') || document.execCommand('insertText', false, '\n');
+    },
     async copyText(text) {
       try {
         if (navigator.clipboard?.writeText) {
@@ -581,9 +703,17 @@
   // =========================================================================
   // Pillar 3: Shared Shadow DOM Status Bar (future src/ui/status-bar.js)
   // =========================================================================
+  function ensureStatusBarPatches() {
+    const shadow = document.getElementById(META.HOST_ID)?.shadowRoot;
+    if (!shadow) return;
+    DomUtils.injectShadowStyleOnce(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
+    DomUtils.injectShadowStyleOnce(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+  }
+
   function getOrCreateStatusBar(mountResolver) {
     if (window[META.STATUS_BAR_KEY]) {
       window[META.STATUS_BAR_KEY].setMountResolver?.(mountResolver);
+      ensureStatusBarPatches();
       return window[META.STATUS_BAR_KEY];
     }
 
@@ -606,6 +736,8 @@
       shadow.append(css, bar);
       isOwner = true;
     }
+    DomUtils.injectShadowStyleOnce(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
+    DomUtils.injectShadowStyleOnce(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
 
     const handlers = new Map();
     const longPressHandlers = new Map();
@@ -752,8 +884,8 @@
     inputAnchor: '.input-glow-anchor',
     editor: 'rich-textarea .ql-editor[contenteditable="true"][role="textbox"], personal-curation-document-editor-input textarea.prompt-textarea',
     sendBtn: '[data-test-id="send-button-container"] .send-button.submit button',
-    sendBtnFallback: '[data-test-id="send-button-container"] button',
-    stopBtn: '[data-test-id="send-button-container"] .send-button.stop button',
+    sendBtnFallback: '[data-test-id="send-button-container"] button, button[aria-label="Send message"]',
+    stopBtn: 'gem-icon-button.send-button.stop button, [data-test-id="send-button-container"] .send-button.stop button, button[aria-label="Stop response"]',
     sendWrapper: '.send-button',
     stopWrapper: '.send-button.stop',
     memoryContainer: 'personal-curation-document-editor-input',
@@ -868,9 +1000,11 @@
       return null;
     },
     getComposerContainer(editor) {
-      return editor.closest(GEMINI_SEL.memoryContainer) ||
-        editor.closest(GEMINI_SEL.container) ||
-        editor.closest(GEMINI_SEL.inputArea);
+      return editor?.closest?.(GEMINI_SEL.memoryContainer) ||
+        editor?.closest?.(GEMINI_SEL.container) ||
+        editor?.closest?.(GEMINI_SEL.inputArea) ||
+        document.querySelector(GEMINI_SEL.container) ||
+        document.querySelector(GEMINI_SEL.inputArea);
     },
     isPopupOpen() {
       const mentions = document.querySelector(GEMINI_SEL.mentions);
@@ -890,8 +1024,9 @@
       return text.length > 0;
     },
     findActiveStopButton(container) {
-      if (!container || container.matches(GEMINI_SEL.memoryContainer)) return null;
-      const btn = container.querySelector(GEMINI_SEL.stopBtn);
+      if (container?.matches?.(GEMINI_SEL.memoryContainer)) return null;
+      const scope = container || document;
+      const btn = scope.querySelector(GEMINI_SEL.stopBtn);
       if (!(btn instanceof HTMLButtonElement)) return null;
       return !isGeminiButtonDisabled(btn) && DomUtils.isVisible(btn) ? btn : null;
     },
@@ -903,7 +1038,7 @@
       } else {
         btn = container.querySelector(GEMINI_SEL.sendBtn) ||
           [...container.querySelectorAll(GEMINI_SEL.sendBtnFallback)]
-            .find((b) => !b.closest(GEMINI_SEL.stopWrapper)) ||
+            .find((b) => !b.closest(GEMINI_SEL.stopWrapper) && b.getAttribute('aria-label') !== 'Stop response') ||
           null;
       }
       if (!(btn instanceof HTMLButtonElement)) return { status: SEND_STATUS.MISSING, button: null };
@@ -915,27 +1050,7 @@
       if (editor instanceof HTMLTextAreaElement) {
         return DomUtils.insertTextareaNewline(editor);
       }
-
-      const synth = new KeyboardEvent('keydown', {
-        key: KEY.ENTER,
-        code: KEY.ENTER,
-        keyCode: KEYCODE.ENTER,
-        which: KEYCODE.ENTER,
-        shiftKey: true,
-        bubbles: true,
-        cancelable: true,
-        composed: true,
-      });
-      try {
-        Object.defineProperty(synth, 'keyCode', { value: KEYCODE.ENTER });
-        Object.defineProperty(synth, 'which', { value: KEYCODE.ENTER });
-      } catch { /* non-configurable in some engines */ }
-
-      const handledByEditor = !editor.dispatchEvent(synth);
-      if (handledByEditor) return true;
-
-      editor.focus();
-      return document.execCommand('insertLineBreak') || document.execCommand('insertText', false, '\n');
+      return DomUtils.insertEditableNewline(editor);
     },
   });
 
@@ -1202,9 +1317,158 @@
   });
 
   // =========================================================================
+  // Pillar 4D: Site Adapter — Workspace Gemini (Drive AI & Gmail Side Panel)
+  // Shared Wiz footer component (footer.IND6xd / jscontroller="q9d2Hb")
+  // =========================================================================
+  const WORKSPACE_SEL = Object.freeze({
+    editor: 'div[jsname="ZeIRi"][contenteditable="true"]',
+    sendBtn: 'button[jsname="LgbsSe"]',
+    sendBtnFallback: 'button[aria-label="Submit"]',
+    disclaimerCls: '.W37tNe',
+    disclaimerLink: 'a[href*="gw_gemini_responses"]',
+  });
+
+  const WORKSPACE_HOSTS = Object.freeze(new Set(['drive.google.com', 'mail.google.com']));
+  const WORKSPACE_PAGE_STYLE_ID = 'wf-workspace-hide-disclaimer';
+  const WORKSPACE_PAGE_CSS = /* css */ `
+    [data-wf-ws-disclaimer="1"] {
+      position: relative !important;
+      box-sizing: border-box !important;
+      min-height: ${LAYOUT.BAR_HEIGHT_PX}px !important;
+      padding: 2px 0 !important;
+      margin: 0 !important;
+    }
+    [data-wf-ws-disclaimer="1"] > :not(#${META.HOST_ID}) {
+      visibility: hidden !important;
+      pointer-events: none !important;
+    }
+  `;
+
+  function isWorkspaceFooter(footer) {
+    if (!(footer instanceof HTMLElement) || !footer.isConnected) return false;
+    return Boolean(
+      footer.querySelector(WORKSPACE_SEL.sendBtn) ||
+      footer.querySelector(WORKSPACE_SEL.disclaimerLink)
+    );
+  }
+
+  function findWorkspaceFooter(fromEditor) {
+    if (fromEditor instanceof HTMLElement) {
+      const footer = fromEditor.closest('footer');
+      return isWorkspaceFooter(footer) ? footer : null;
+    }
+    const editors = document.querySelectorAll(`footer ${WORKSPACE_SEL.editor}`);
+    for (const ed of editors) {
+      const footer = ed.closest('footer');
+      if (isWorkspaceFooter(footer) && DomUtils.isLayoutBox(footer)) return footer;
+    }
+    return null;
+  }
+
+  function findWorkspaceDisclaimer(footer) {
+    if (!footer) return null;
+    const byCls = footer.querySelector(WORKSPACE_SEL.disclaimerCls);
+    if (byCls instanceof HTMLElement) return byCls;
+    const linkParent = footer.querySelector(WORKSPACE_SEL.disclaimerLink)?.parentElement;
+    return linkParent instanceof HTMLElement && linkParent !== footer ? linkParent : null;
+  }
+
+  const WorkspaceGeminiAdapter = Object.freeze({
+    id: 'workspace-gemini',
+    matches() {
+      return WORKSPACE_HOSTS.has(location.hostname);
+    },
+    isChatRoute() {
+      return Boolean(findWorkspaceFooter());
+    },
+    expectsComposer() {
+      return false;
+    },
+    ensurePageStyles() {
+      DomUtils.injectStyleOnce(WORKSPACE_PAGE_STYLE_ID, WORKSPACE_PAGE_CSS);
+    },
+    getStatusBarMount() {
+      const footer = findWorkspaceFooter();
+      if (!footer) return null;
+      const disclaimer = findWorkspaceDisclaimer(footer);
+      if (DomUtils.isLayoutBox(disclaimer)) {
+        if (disclaimer.dataset.wfWsDisclaimer !== '1') disclaimer.dataset.wfWsDisclaimer = '1';
+        return { parent: disclaimer, mode: MOUNT_MODE.OVERLAY };
+      }
+      if (DomUtils.isLayoutBox(footer)) {
+        return { parent: footer, mode: MOUNT_MODE.FLOW };
+      }
+      return null;
+    },
+    getPrimaryEditor() {
+      return findWorkspaceFooter()?.querySelector(WORKSPACE_SEL.editor) || null;
+    },
+    debugAnchor() {
+      const footer = findWorkspaceFooter();
+      return findWorkspaceDisclaimer(footer) || footer;
+    },
+    debugCandidates() {
+      const footer = findWorkspaceFooter();
+      return [
+        DomUtils.inspectEl('disclaimer', findWorkspaceDisclaimer(footer)),
+        DomUtils.inspectEl('footer', footer),
+        DomUtils.inspectEl('editor', footer?.querySelector(WORKSPACE_SEL.editor) || null),
+        DomUtils.inspectEl('sendBtn', footer?.querySelector(WORKSPACE_SEL.sendBtn) || null),
+      ];
+    },
+    hasEditor() {
+      return Boolean(this.getPrimaryEditor());
+    },
+    findEditorFromEvent(e) {
+      const path = typeof e.composedPath === 'function' ? e.composedPath() : [e.target];
+      for (const node of path) {
+        if (!(node instanceof Element)) continue;
+        const ed = node.matches(WORKSPACE_SEL.editor) ? node : node.closest(WORKSPACE_SEL.editor);
+        if (ed instanceof HTMLElement && findWorkspaceFooter(ed)) return ed;
+      }
+      return null;
+    },
+    getComposerContainer(editor) {
+      return findWorkspaceFooter(editor);
+    },
+    isPopupOpen() {
+      const ed = this.getPrimaryEditor();
+      return Boolean(ed && ed.getAttribute('aria-expanded') === 'true');
+    },
+    hasContent(editor) {
+      const text = (editor.textContent || '').replace(/[\u200B-\u200D\uFEFF]/g, '').trim();
+      return text.length > 0;
+    },
+    findActiveStopButton(container) {
+      if (!container) return null;
+      const btn = [...container.querySelectorAll('button')].find((b) => {
+        if (b.getAttribute('jsname') === 'LgbsSe') return false;
+        return /\bstop\b/i.test(b.getAttribute('aria-label') || '');
+      });
+      if (!(btn instanceof HTMLButtonElement)) return null;
+      const disabled = btn.disabled || btn.getAttribute('aria-disabled') === 'true';
+      return !disabled && DomUtils.isVisible(btn) ? btn : null;
+    },
+    inspectSendButton(container) {
+      if (!container) return { status: SEND_STATUS.NO_CONTAINER, button: null };
+      const btn = container.querySelector(WORKSPACE_SEL.sendBtn) ||
+        container.querySelector(WORKSPACE_SEL.sendBtnFallback);
+      if (!(btn instanceof HTMLButtonElement)) return { status: SEND_STATUS.MISSING, button: null };
+      if (btn.disabled || btn.getAttribute('aria-disabled') === 'true') {
+        return { status: SEND_STATUS.DISABLED, button: btn };
+      }
+      if (!DomUtils.isVisible(btn)) return { status: SEND_STATUS.HIDDEN, button: btn };
+      return { status: SEND_STATUS.READY, button: btn };
+    },
+    insertNewline(editor) {
+      return DomUtils.insertEditableNewline(editor);
+    },
+  });
+
+  // =========================================================================
   // Pillar 5: Guard, Watchdog & Opt-in Debug HUD (future src/core/guard.js)
   // =========================================================================
-  const ADAPTERS = [GeminiAdapter, SearchAiModeAdapter, NotebookAdapter];
+  const ADAPTERS = [GeminiAdapter, SearchAiModeAdapter, NotebookAdapter, WorkspaceGeminiAdapter];
   const adapter = ADAPTERS.find((a) => a.matches());
   if (!adapter) return;
 
@@ -1353,6 +1617,7 @@
     Storage.writeBool(META.DEBUG_STORAGE_KEY, state.debug);
     clearDebugCountdown();
     state.debugFrozenSnap = null;
+    log.info('debug-hud', { enabled: state.debug, reason });
     if (state.debug) {
       lastDebugMountSig = null;
       syncDebugResizeObserver();
@@ -1594,6 +1859,7 @@
     clearTimeout(state.transientTimer);
     state.transient = null;
     state.warn = null;
+    log.info('toggle', { enabled: state.enabled, adapter: adapter.id });
     logDebug('toggle', state.enabled ? 'enabled' : 'paused');
     renderPill();
   }
@@ -1614,7 +1880,7 @@
   }
 
   function warnWatchdog(code, reason, detail) {
-    console.warn(META.LOG_PREFIX, reason, detail || '');
+    log.warn(code, { reason, adapter: adapter.id, detail: detail || null });
     state.warn = {
       code,
       label: `${COPY.WARN_PREFIX} ${reason}`,
@@ -1624,9 +1890,11 @@
     renderPill();
   }
 
-  function clearWarn(code) {
+  function clearWarn(code, reason) {
     if (state.warn && (!code || state.warn.code === code)) {
+      const prev = state.warn.code;
       state.warn = null;
+      if (reason) log.info('warn-cleared', { code: prev, reason });
     }
   }
 
@@ -1655,10 +1923,13 @@
         return;
       }
 
-      const editor = adapter.findEditorFromEvent(e);
+      let editor = adapter.findEditorFromEvent(e);
       if (!editor) {
         logDebug('key-enter', `${mods}:outside-editor`);
         return;
+      }
+      if (!editor.isConnected) {
+        editor = adapter.getPrimaryEditor() || editor;
       }
 
       if (performance.now() - state.lastCompEnd < TIMING.IME_GRACE_MS) {
@@ -1672,7 +1943,7 @@
       }
 
       state.composerSeen = true;
-      clearWarn(WARN_CODE.NO_COMPOSER);
+      clearWarn(WARN_CODE.NO_COMPOSER, 'editor-keydown');
 
       const container = adapter.getComposerContainer(editor);
 
@@ -1682,6 +1953,7 @@
         if (e.repeat) return;
 
         if (adapter.findActiveStopButton(container)) {
+          log.debug('send-blocked-streaming', { adapter: adapter.id });
           logDebug('key-send', 'streaming-busy');
           flashPill(COPY.STREAMING_LABEL, PILL_STATE.BUSY);
           return;
@@ -1689,15 +1961,21 @@
 
         const sendInfo = adapter.inspectSendButton(container);
         if (sendInfo.status === SEND_STATUS.READY) {
-          clearWarn();
+          clearWarn(null, 'send-ready');
+          log.debug('send-click', { adapter: adapter.id });
           logDebug('key-send', 'ok');
           renderPill();
           sendInfo.button.click();
           return;
         }
 
-        if (sendInfo.status === SEND_STATUS.DISABLED) {
-          logDebug('key-send', 'disabled');
+        if (sendInfo.status === SEND_STATUS.DISABLED || sendInfo.status === SEND_STATUS.HIDDEN) {
+          if (sendInfo.status === SEND_STATUS.HIDDEN) {
+            log.warn('send-hidden-transient', { adapter: adapter.id, hasContent: adapter.hasContent(editor, container) });
+          } else {
+            log.debug('send-disabled', { adapter: adapter.id });
+          }
+          logDebug('key-send', sendInfo.status);
           if (adapter.hasContent(editor, container)) {
             flashPill(COPY.SEND_BUSY_LABEL, PILL_STATE.BUSY);
           }
@@ -1709,7 +1987,11 @@
           const reason = sendInfo.status === SEND_STATUS.NO_CONTAINER
             ? COPY.ERR_NO_CONTAINER
             : COPY.ERR_NO_SEND;
-          warnWatchdog(WARN_CODE.NO_SEND, reason, { status: sendInfo.status, container });
+          warnWatchdog(WARN_CODE.NO_SEND, reason, {
+            status: sendInfo.status,
+            editorConnected: editor.isConnected,
+            hasContainer: Boolean(container),
+          });
         }
         return;
       }
@@ -1724,7 +2006,7 @@
         const ok = adapter.insertNewline(editor);
         logDebug('key-newline', ok ? 'ok' : 'fail');
         if (!ok) {
-          warnWatchdog(WARN_CODE.NEWLINE_FAIL, COPY.ERR_NEWLINE_FAIL, { editor });
+          warnWatchdog(WARN_CODE.NEWLINE_FAIL, COPY.ERR_NEWLINE_FAIL, { tag: editor.tagName });
         }
         return;
       }
@@ -1739,7 +2021,7 @@
       e.stopPropagation();
       logDebug('key-enter', `${mods}:blocked`);
     } catch (err) {
-      warnWatchdog(WARN_CODE.KEYDOWN_ERR, COPY.ERR_KEYDOWN, err);
+      warnWatchdog(WARN_CODE.KEYDOWN_ERR, COPY.ERR_KEYDOWN, String(err?.message || err));
     }
   }
 
@@ -1768,18 +2050,34 @@
 
   function bootUI() {
     let timer = null;
+    let lastRouteState = null;
 
     function sync() {
-      if (!adapter.isChatRoute()) {
+      const onChatRoute = adapter.isChatRoute();
+      if (onChatRoute !== lastRouteState) {
+        lastRouteState = onChatRoute;
+        log.info('route-state', { adapter: adapter.id, chat: onChatRoute, path: location.pathname });
+      }
+      if (!onChatRoute) {
         state.composerSeen = false;
         clearWarn(WARN_CODE.NO_COMPOSER);
+        clearWarn(WARN_CODE.NO_SEND);
         renderPill();
         return;
       }
       adapter.ensurePageStyles();
-      if (adapter.hasEditor()) {
+      const editor = adapter.getPrimaryEditor();
+      if (editor) {
         state.composerSeen = true;
-        clearWarn(WARN_CODE.NO_COMPOSER);
+        clearWarn(WARN_CODE.NO_COMPOSER, 'editor-detected');
+        if (state.warn?.code === WARN_CODE.NO_SEND) {
+          const container = adapter.getComposerContainer(editor);
+          const stopBtn = adapter.findActiveStopButton(container);
+          const sendInfo = adapter.inspectSendButton(container);
+          if (stopBtn || sendInfo.status === SEND_STATUS.READY || sendInfo.status === SEND_STATUS.DISABLED) {
+            clearWarn(WARN_CODE.NO_SEND, stopBtn ? 'streaming-active' : `send-${sendInfo.status}`);
+          }
+        }
       }
       renderPill();
     }
@@ -1791,6 +2089,13 @@
     observer.observe(document.body, { childList: true, subtree: true });
     window.addEventListener('popstate', sync);
 
+    log.info('boot', {
+      v: META.VERSION,
+      adapter: adapter.id,
+      enabled: state.enabled,
+      vp: `${window.innerWidth}x${window.innerHeight}`,
+      path: location.pathname,
+    });
     logDebug('boot', location.pathname);
     sync();
 
