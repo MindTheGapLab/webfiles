@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UAI AI Chat Navigator (Minimap)
 // @namespace    MindTheGapLab.webfiles
-// @version      0.2.0
+// @version      0.2.1
 // @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, intra-turn section navigation, Search AI Mode avatar-aligned rail & gutter clearance, Gemini 3-dots rail alignment, deterministic status-bar pill order, and one-shot full-history loader for Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
@@ -26,7 +26,7 @@
   // Pillar 1: Constants, Layout & Shadow DOM Styles
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.2.0',
+    VERSION: '0.2.1',
     SCRIPT_KEY: '__wfChatNavigator',
     STATUS_BAR_KEY: '__wfStatusBar',
     STATUS_HOST_ID: 'wf-status-bar-host',
@@ -250,7 +250,7 @@
       display: inline-flex;
       align-items: center;
       flex-wrap: nowrap;
-      gap: 8px;
+      gap: 5px;
       padding: 2px 6px;
       pointer-events: none;
     }
@@ -292,15 +292,17 @@
   const PILL_MOBILE_PATCH_ID = 'wf-pill-mobile-patch';
   const PILL_MOBILE_PATCH_CSS = [
     '@media (max-width: 600px), (pointer: coarse) {',
-    '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
+    '.bar{gap:4px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
     '.bar::-webkit-scrollbar{display:none;}',
     '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
     '}',
   ].join('');
 
-  // Deterministic flex order across scripts regardless of boot/fetch timing.
+  // Deterministic flex order + compact pill spacing across scripts regardless of boot/fetch timing.
   const PILL_ORDER_PATCH_ID = 'wf-pill-order-patch';
   const PILL_ORDER_PATCH_CSS = [
+    '.bar{gap:5px;}',
+    '@media (max-width: 600px), (pointer: coarse){.bar{gap:4px;}}',
     '.pill{order:90;}',
     '.pill[data-wf-pill-id="chat-usage"]{order:10;}',
     '.pill[data-wf-pill-id="enter-guard"]{order:20;}',
@@ -866,7 +868,7 @@
   `;
 
   function findGeminiThreeDotsBtn() {
-    const vw = window.innerWidth;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
     const isTopRight = (el) => {
       if (!(el instanceof HTMLElement) || !Dom.isVisible(el)) return false;
       const r = el.getBoundingClientRect();
@@ -993,6 +995,7 @@
           needsGutter: false,
         };
       }
+      const vpWidth = document.documentElement.clientWidth || window.innerWidth;
       const scrollbarW = Math.max(0, scroller.offsetWidth - scroller.clientWidth);
       const dotsBtn = findGeminiThreeDotsBtn();
       let right;
@@ -1000,16 +1003,16 @@
         const dr = dotsBtn.getBoundingClientRect();
         top = Math.max(LAYOUT.RAIL_TOP_PX, Math.round(dr.bottom) + 6);
         const centerX = dr.left + dr.width / 2;
-        const desiredRight = Math.round(window.innerWidth - (centerX + LAYOUT.RAIL_WIDTH_PX / 2));
+        const desiredRight = Math.round(vpWidth - (centerX + LAYOUT.RAIL_WIDTH_PX / 2));
         right = Math.max(
           scrollbarW + 2,
-          Math.min(window.innerWidth - LAYOUT.RAIL_WIDTH_PX - 8, desiredRight)
+          Math.min(vpWidth - LAYOUT.RAIL_WIDTH_PX - 8, desiredRight)
         );
       } else {
         const gutter = Math.max(LAYOUT.RAIL_RIGHT_GAP_PX, scrollbarW + LAYOUT.RAIL_SCROLLBAR_PAD_PX);
         right = Math.max(
           gutter,
-          Math.min(window.innerWidth - LAYOUT.RAIL_WIDTH_PX - 8, Math.round(window.innerWidth - r.right) + gutter)
+          Math.min(vpWidth - LAYOUT.RAIL_WIDTH_PX - 8, Math.round(vpWidth - r.right) + gutter)
         );
       }
       return { top, bottom, right, width: LAYOUT.RAIL_WIDTH_PX, compact: false, needsGutter: false };
@@ -1041,7 +1044,7 @@
   }
 
   function findSearchAiAvatar() {
-    const vw = window.innerWidth;
+    const vw = document.documentElement.clientWidth || window.innerWidth;
     const isAvatarBox = (el) => {
       if (!(el instanceof HTMLElement) || !Dom.isVisible(el)) return false;
       const r = el.getBoundingClientRect();
@@ -1050,12 +1053,14 @@
     };
 
     const selectors = [
+      'a[aria-label^="Google Account"] img',
+      'a[href*="SignOutOptions"] img',
+      '#gb img[src*="googleusercontent.com"]',
+      'img[src*="googleusercontent.com"]',
       'a[aria-label^="Google Account"]',
       'a[href*="SignOutOptions"]',
       '#gb a[aria-label*="Google Account"]',
       '[data-ogsr-up] a[aria-label*="Google Account"]',
-      '#gb img[src*="googleusercontent.com"]',
-      'img[src*="googleusercontent.com"]',
     ];
     for (const sel of selectors) {
       const matches = [...document.querySelectorAll(sel)].filter(isAvatarBox);
@@ -1142,18 +1147,17 @@
       }));
     },
     getRailRect() {
-      let bottom = LAYOUT.RAIL_BOTTOM_PX;
       const plate = findSearchAiPlate();
-      if (plate instanceof HTMLElement && Dom.isVisible(plate)) {
-        const pr = plate.getBoundingClientRect();
-        // Always clear the bottom composer plate (mic / send icons) on both desktop and mobile.
-        bottom = Math.max(bottom, Math.round(window.innerHeight - pr.top) + 10);
-      }
 
       if (window.innerWidth <= LAYOUT.MOBILE_BREAKPOINT_PX) {
+        let mobileBottom = LAYOUT.RAIL_BOTTOM_PX;
+        if (plate instanceof HTMLElement && Dom.isVisible(plate)) {
+          const pr = plate.getBoundingClientRect();
+          mobileBottom = Math.max(mobileBottom, Math.round(window.innerHeight - pr.top) + 10);
+        }
         return {
           top: LAYOUT.RAIL_TOP_SEARCH_PX,
-          bottom,
+          bottom: mobileBottom,
           right: LAYOUT.RAIL_RIGHT_MOBILE_PX,
           width: LAYOUT.RAIL_WIDTH_MOBILE_PX,
           compact: true,
@@ -1161,22 +1165,35 @@
         };
       }
 
-      const scrollbarW = Math.max(0, window.innerWidth - document.documentElement.clientWidth);
+      // position:fixed right:0 aligns to layout viewport (clientWidth), not window.innerWidth (which includes scrollbar).
+      const vpWidth = document.documentElement.clientWidth || window.innerWidth;
       const avatar = findSearchAiAvatar();
       let top = LAYOUT.RAIL_TOP_SEARCH_PX;
-      let right = Math.max(LAYOUT.RAIL_RIGHT_GAP_PX, scrollbarW + LAYOUT.RAIL_SCROLLBAR_PAD_PX);
+      let right = LAYOUT.RAIL_RIGHT_GAP_PX;
       if (avatar) {
         const ar = avatar.getBoundingClientRect();
         top = Math.max(44, Math.round(ar.bottom) + 10);
         const centerX = ar.left + ar.width / 2;
-        const desiredRight = Math.round(window.innerWidth - (centerX + LAYOUT.RAIL_WIDTH_PX / 2));
+        const desiredRight = Math.round(vpWidth - (centerX + LAYOUT.RAIL_WIDTH_PX / 2));
         right = Math.max(
-          scrollbarW + 4,
-          Math.min(window.innerWidth - LAYOUT.RAIL_WIDTH_PX - 8, desiredRight)
+          4,
+          Math.min(vpWidth - LAYOUT.RAIL_WIDTH_PX - 8, desiredRight)
         );
       }
 
-      const railLeft = window.innerWidth - right - LAYOUT.RAIL_WIDTH_PX;
+      const railLeft = vpWidth - right - LAYOUT.RAIL_WIDTH_PX;
+      let bottom = LAYOUT.RAIL_BOTTOM_PX;
+      if (plate instanceof HTMLElement && Dom.isVisible(plate)) {
+        const pr = plate.getBoundingClientRect();
+        if (pr.right > railLeft - 8) {
+          // Composer horizontally overlaps the rail: stop cleanly above mic/send controls.
+          bottom = Math.max(bottom, Math.round(window.innerHeight - pr.top) + 10);
+        } else {
+          // Composer clears the rail horizontally: extend down to composer's bottom edge to mirror Gemini.
+          bottom = Math.max(24, Math.round(window.innerHeight - pr.bottom));
+        }
+      }
+
       // Scan all visible content lanes rather than querySelector's first (possibly hidden SPA) match.
       let maxRight = 0;
       for (const el of document.querySelectorAll('div[data-scope-id="turn"], [data-container-id="main-col"], [data-wf-rhs-wide="1"]')) {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UAI AI Chat Declutter
 // @namespace    MindTheGapLab.webfiles
-// @version      0.2.0
+// @version      0.2.1
 // @description  Declutters Gemini and Google Search AI Mode: unified Declutter pill, harmonized centered wide reading lane + 10% wider chatbox across Gemini & AI Mode, RHS sources rail hide, Gemini zero-state declutter, inline Canvas auto-collapse, zero-DOM-injection default-folded code blocks, and expand/collapse chevrons on all tables.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
@@ -23,7 +23,7 @@
   if (window !== window.top) return;
 
   const META = Object.freeze({
-    VERSION: '0.2.0',
+    VERSION: '0.2.1',
     SCRIPT_KEY: '__wfSearchAiRhsToggle',
     STATUS_BAR_KEY: '__wfStatusBar',
     HOST_ID: 'wf-status-bar-host',
@@ -221,7 +221,7 @@
       display: inline-flex;
       align-items: center;
       flex-wrap: nowrap;
-      gap: 8px;
+      gap: 5px;
       padding: 2px 6px;
       pointer-events: none;
     }
@@ -263,15 +263,17 @@
   const PILL_MOBILE_PATCH_ID = 'wf-pill-mobile-patch';
   const PILL_MOBILE_PATCH_CSS = [
     '@media (max-width: 600px), (pointer: coarse) {',
-    '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
+    '.bar{gap:4px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
     '.bar::-webkit-scrollbar{display:none;}',
     '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
     '}',
   ].join('');
 
-  // Deterministic flex order across scripts regardless of boot/fetch timing.
+  // Deterministic flex order + compact pill spacing across scripts regardless of boot/fetch timing.
   const PILL_ORDER_PATCH_ID = 'wf-pill-order-patch';
   const PILL_ORDER_PATCH_CSS = [
+    '.bar{gap:5px;}',
+    '@media (max-width: 600px), (pointer: coarse){.bar{gap:4px;}}',
     '.pill{order:90;}',
     '.pill[data-wf-pill-id="chat-usage"]{order:10;}',
     '.pill[data-wf-pill-id="enter-guard"]{order:20;}',
