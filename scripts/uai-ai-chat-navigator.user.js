@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         UAI AI Chat Navigator (Minimap)
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.9
-// @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, intra-turn section navigation, Search AI Mode avatar-aligned rail & gutter clearance, Gemini 3-dots rail alignment, and one-shot full-history loader for Gemini and Google Search AI Mode.
+// @version      0.2.0
+// @description  AI Studio-style proportional right-edge minimap scrollbar with top/bottom jumps, turn hover previews, intra-turn section navigation, Search AI Mode avatar-aligned rail & gutter clearance, Gemini 3-dots rail alignment, deterministic status-bar pill order, and one-shot full-history loader for Gemini and Google Search AI Mode.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
 // @match        https://www.google.com/aimode*
@@ -26,7 +26,7 @@
   // Pillar 1: Constants, Layout & Shadow DOM Styles
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.1.9',
+    VERSION: '0.2.0',
     SCRIPT_KEY: '__wfChatNavigator',
     STATUS_BAR_KEY: '__wfStatusBar',
     STATUS_HOST_ID: 'wf-status-bar-host',
@@ -298,6 +298,17 @@
     '}',
   ].join('');
 
+  // Deterministic flex order across scripts regardless of boot/fetch timing.
+  const PILL_ORDER_PATCH_ID = 'wf-pill-order-patch';
+  const PILL_ORDER_PATCH_CSS = [
+    '.pill{order:90;}',
+    '.pill[data-wf-pill-id="chat-usage"]{order:10;}',
+    '.pill[data-wf-pill-id="enter-guard"]{order:20;}',
+    '.pill[data-wf-pill-id="rhs-toggle"]{order:30;}',
+    '.pill[data-wf-pill-id="chat-nav"]{order:40;}',
+    '.pill[data-wf-pill-id="chat-nav-all"]{order:50;}',
+  ].join('');
+
   const NAV_PILL_STYLE_ID = 'wf-nav-pill-style';
   const NAV_PILL_CSS = [
     `.pill[data-wf-pill-id="${META.ALL_PILL_ID}"][data-state="ok"]{cursor:default;}`,
@@ -478,7 +489,8 @@
     .pop-head {
       display: flex;
       align-items: baseline;
-      gap: 7px;
+      justify-content: space-between;
+      gap: 10px;
       width: 100%;
       padding: 8px 10px;
       border: none;
@@ -495,6 +507,9 @@
     }
     .pop-idx {
       flex: 0 0 auto;
+      margin-left: auto;
+      text-align: right;
+      white-space: nowrap;
       font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
       font-size: 11px;
       color: #93c5fd;
@@ -647,6 +662,7 @@
     if (!shadow) return;
     Dom.upsertShadowStyle(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
     Dom.upsertShadowStyle(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+    Dom.upsertShadowStyle(shadow, PILL_ORDER_PATCH_ID, PILL_ORDER_PATCH_CSS);
     Dom.upsertShadowStyle(shadow, NAV_PILL_STYLE_ID, NAV_PILL_CSS);
   }
 
@@ -678,6 +694,7 @@
     }
     Dom.upsertShadowStyle(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
     Dom.upsertShadowStyle(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+    Dom.upsertShadowStyle(shadow, PILL_ORDER_PATCH_ID, PILL_ORDER_PATCH_CSS);
     Dom.upsertShadowStyle(shadow, NAV_PILL_STYLE_ID, NAV_PILL_CSS);
 
     const handlers = new Map();
@@ -1536,13 +1553,13 @@
       const head = document.createElement('button');
       head.type = 'button';
       head.className = 'pop-head';
-      const idxSpan = document.createElement('span');
-      idxSpan.className = 'pop-idx';
-      idxSpan.textContent = `#${index + 1}/${state.turns.length}`;
       const titleSpan = document.createElement('span');
       titleSpan.className = 'pop-title';
       titleSpan.textContent = turn.preview;
-      head.append(idxSpan, titleSpan);
+      const idxSpan = document.createElement('span');
+      idxSpan.className = 'pop-idx';
+      idxSpan.textContent = `#${index + 1}/${state.turns.length}`;
+      head.append(titleSpan, idxSpan);
       head.addEventListener('click', () => {
         const target = resolveTurnElement(index);
         if (target) scrollToElement(target);
