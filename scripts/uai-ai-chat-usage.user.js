@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UAI AI Chat Usage Limits
 // @namespace    MindTheGapLab.webfiles
-// @version      0.1.4
+// @version      0.1.5
 // @description  Displays compact Gemini 5-hour and weekly usage percentages and reset countdowns inside the shared #wf-status-bar-host pill bar by reading /usage on demand with multi-tab caching.
 // @match        https://gemini.google.com/*
 // @grant        none
@@ -20,7 +20,7 @@
   if (location.hostname !== 'gemini.google.com') return;
 
   const META = Object.freeze({
-    VERSION: '0.1.4',
+    VERSION: '0.1.5',
     SCRIPT_KEY: '__wfChatUsage',
     STATUS_BAR_KEY: '__wfStatusBar',
     STATUS_HOST_ID: 'wf-status-bar-host',
@@ -183,7 +183,6 @@
   const STATUS_BAR_CSS = /* css */ `
     :host {
       all: initial;
-      container-type: inline-size;
       --wf-bg: rgba(24, 24, 27, 0.88);
       --wf-bg-warn: rgba(69, 10, 10, 0.9);
       --wf-border: rgba(255, 255, 255, 0.14);
@@ -244,16 +243,11 @@
   `;
 
   const PILL_NOWRAP_PATCH_ID = 'wf-pill-nowrap-patch';
-  const PILL_NOWRAP_PATCH_CSS = ':host{container-type:inline-size;}.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
+  const PILL_NOWRAP_PATCH_CSS = ':host{container-type:normal;}.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
 
   const PILL_MOBILE_PATCH_ID = 'wf-pill-mobile-patch';
   const PILL_MOBILE_PATCH_CSS = [
     '@media (max-width: 600px), (pointer: coarse) {',
-    '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
-    '.bar::-webkit-scrollbar{display:none;}',
-    '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
-    '}',
-    '@container (max-width: 460px) {',
     '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
     '.bar::-webkit-scrollbar{display:none;}',
     '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
@@ -343,9 +337,6 @@
     @media (max-width: 600px), (pointer: coarse) {
       .wf-u-seg { padding: 4px 6px; }
     }
-    @container (max-width: 460px) {
-      .wf-u-seg { padding: 4px 6px; }
-    }
   `;
 
   const GEMINI_STOP_SEL = 'gem-icon-button.send-button.stop, button[aria-label="Stop response"], mat-icon[fonticon="stop"]';
@@ -356,6 +347,8 @@
     hallucination-disclaimer {
       position: relative !important;
       box-sizing: border-box !important;
+      width: 100% !important;
+      max-width: 100% !important;
       min-height: ${LAYOUT.BAR_HEIGHT_PX}px !important;
       padding: 2px 0 !important;
       margin: 0 !important;
@@ -376,7 +369,12 @@
   `;
 
   function injectStyleOnce(id, cssText) {
-    if (!cssText || document.getElementById(id)) return;
+    if (!cssText) return;
+    const existing = document.getElementById(id);
+    if (existing) {
+      if (existing.textContent !== cssText) existing.textContent = cssText;
+      return;
+    }
     const parent = document.head || document.documentElement;
     if (!parent) return;
     const style = document.createElement('style');
@@ -385,8 +383,13 @@
     parent.appendChild(style);
   }
 
-  function injectShadowStyleOnce(shadow, id, cssText) {
-    if (!shadow || shadow.getElementById(id)) return;
+  function upsertShadowStyle(shadow, id, cssText) {
+    if (!shadow) return;
+    const existing = shadow.getElementById(id);
+    if (existing) {
+      if (existing.textContent !== cssText) existing.textContent = cssText;
+      return;
+    }
     const patch = document.createElement('style');
     patch.id = id;
     patch.textContent = cssText;
@@ -424,9 +427,9 @@
   function ensureStatusBarPatches() {
     const shadow = document.getElementById(META.STATUS_HOST_ID)?.shadowRoot;
     if (!shadow) return;
-    injectShadowStyleOnce(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
-    injectShadowStyleOnce(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
-    injectShadowStyleOnce(shadow, USAGE_PILL_STYLE_ID, USAGE_PILL_CSS);
+    upsertShadowStyle(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
+    upsertShadowStyle(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+    upsertShadowStyle(shadow, USAGE_PILL_STYLE_ID, USAGE_PILL_CSS);
   }
 
   function getOrCreateStatusBar(mountResolver) {
@@ -455,9 +458,9 @@
       shadow.append(css, bar);
       isOwner = true;
     }
-    injectShadowStyleOnce(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
-    injectShadowStyleOnce(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
-    injectShadowStyleOnce(shadow, USAGE_PILL_STYLE_ID, USAGE_PILL_CSS);
+    upsertShadowStyle(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
+    upsertShadowStyle(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+    upsertShadowStyle(shadow, USAGE_PILL_STYLE_ID, USAGE_PILL_CSS);
 
     const handlers = new Map();
     const longPressHandlers = new Map();

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         UAI AI Chat Enter Key Guard
 // @namespace    MindTheGapLab.webfiles
-// @version      0.3.2
+// @version      0.3.3
 // @description  Enter key guard for Gemini, Google Search AI Mode, Gemini Notebook, and Workspace Gemini (Drive AI & Gmail side panel): Enter/Shift+Enter inserts a newline, Cmd+Enter (macOS) / Ctrl+Enter sends, and stray modified Enter chords are blocked.
 // @match        https://gemini.google.com/*
 // @match        https://www.google.com/search*
@@ -29,7 +29,7 @@
   // Pillar 1: Constants, Enums, Copy & Styles (future src/core/ + src/ui/*.css)
   // =========================================================================
   const META = Object.freeze({
-    VERSION: '0.3.2',
+    VERSION: '0.3.3',
     GUARD_KEY: '__wfEnterGuard',
     STATUS_BAR_KEY: '__wfStatusBar',
     PILL_ID: 'enter-guard',
@@ -273,7 +273,6 @@
   const STATUS_BAR_CSS = /* css */ `
     :host {
       all: initial;
-      container-type: inline-size;
       --wf-bg: rgba(24, 24, 27, 0.88);
       --wf-bg-warn: rgba(69, 10, 10, 0.9);
       --wf-border: rgba(255, 255, 255, 0.14);
@@ -334,16 +333,11 @@
   `;
 
   const PILL_NOWRAP_PATCH_ID = 'wf-pill-nowrap-patch';
-  const PILL_NOWRAP_PATCH_CSS = ':host{container-type:inline-size;}.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
+  const PILL_NOWRAP_PATCH_CSS = ':host{container-type:normal;}.bar{flex-wrap:nowrap;}.pill{white-space:nowrap;flex-shrink:0;}';
 
   const PILL_MOBILE_PATCH_ID = 'wf-pill-mobile-patch';
   const PILL_MOBILE_PATCH_CSS = [
     '@media (max-width: 600px), (pointer: coarse) {',
-    '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
-    '.bar::-webkit-scrollbar{display:none;}',
-    '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
-    '}',
-    '@container (max-width: 460px) {',
     '.bar{gap:5px;max-width:100%;overflow-x:auto;justify-content:flex-start;pointer-events:auto;touch-action:pan-x;scrollbar-width:none;box-sizing:border-box;}',
     '.bar::-webkit-scrollbar{display:none;}',
     '.pill{font-size:11px;padding:4px 8px;gap:5px;}',
@@ -481,7 +475,12 @@
 
   const DomUtils = Object.freeze({
     injectStyleOnce(id, cssText) {
-      if (!cssText || document.getElementById(id)) return;
+      if (!cssText) return;
+      const existing = document.getElementById(id);
+      if (existing) {
+        if (existing.textContent !== cssText) existing.textContent = cssText;
+        return;
+      }
       const parent = document.head || document.documentElement;
       if (!parent) return;
       const style = document.createElement('style');
@@ -489,8 +488,13 @@
       style.textContent = cssText;
       parent.appendChild(style);
     },
-    injectShadowStyleOnce(shadow, id, cssText) {
-      if (!shadow || shadow.getElementById(id)) return;
+    upsertShadowStyle(shadow, id, cssText) {
+      if (!shadow) return;
+      const existing = shadow.getElementById(id);
+      if (existing) {
+        if (existing.textContent !== cssText) existing.textContent = cssText;
+        return;
+      }
       const style = document.createElement('style');
       style.id = id;
       style.textContent = cssText;
@@ -706,8 +710,8 @@
   function ensureStatusBarPatches() {
     const shadow = document.getElementById(META.HOST_ID)?.shadowRoot;
     if (!shadow) return;
-    DomUtils.injectShadowStyleOnce(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
-    DomUtils.injectShadowStyleOnce(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+    DomUtils.upsertShadowStyle(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
+    DomUtils.upsertShadowStyle(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
   }
 
   function getOrCreateStatusBar(mountResolver) {
@@ -736,8 +740,8 @@
       shadow.append(css, bar);
       isOwner = true;
     }
-    DomUtils.injectShadowStyleOnce(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
-    DomUtils.injectShadowStyleOnce(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
+    DomUtils.upsertShadowStyle(shadow, PILL_NOWRAP_PATCH_ID, PILL_NOWRAP_PATCH_CSS);
+    DomUtils.upsertShadowStyle(shadow, PILL_MOBILE_PATCH_ID, PILL_MOBILE_PATCH_CSS);
 
     const handlers = new Map();
     const longPressHandlers = new Map();
@@ -905,6 +909,8 @@
     ${GEMINI_SEL.disclaimer} {
       position: relative !important;
       box-sizing: border-box !important;
+      width: 100% !important;
+      max-width: 100% !important;
       min-height: ${LAYOUT.BAR_HEIGHT_PX}px !important;
       padding: 2px 0 !important;
       margin: 0 !important;
